@@ -151,34 +151,23 @@ private fun checkAll(): List<Status> {
         Status("Şarkı tanıma (Shazam)", false, errorText(e, "Ulaşılamadı"))
     }
     out += Status("Yedek", if (Backup.lastOk() != null) true else null, Backup.describe())
-    if (!Lfm.ready) {
-        out += Status("Last.fm", null, "Anahtar girilmemiş: benzer şarkılar, öneriler, türler ve listeler kapalı")
-    } else {
-        out += try {
-            val ok = Lfm.call("chart.getTopTracks", "limit" to 1).has("tracks")
-            Status("Last.fm", ok, if (ok) "Anahtar geçerli; öneriler ve türler açık" else "Anahtar geçersiz")
-        } catch (e: Exception) {
-            Status("Last.fm", false, errorText(e, "Ulaşılamadı"))
-        }
-        val user = Graph.settings.lastfmUser
-        if (user.isNotBlank()) out += try {
-            val u = Lfm.userInfo(user)
-            Status("Last.fm hesabı", true, "${u.optString("name")} · ${u.optInt("playcount")} dinleme")
-        } catch (e: Exception) {
-            Status("Last.fm hesabı", false, errorText(e, "Kullanıcı bulunamadı"))
-        }
-        out += Status(
-            "Dinlemeleri gönderme", if (Lfm.session.isNotBlank()) true else null,
-            if (Lfm.session.isNotBlank()) "Dinlediğin şarkılar Last.fm hesabına işleniyor"
-            else "Kapalı: gizli anahtarı girip Last.fm'e bağlan",
-        )
+    out += Catalog.deezerCheck().let { err ->
+        Status("Deezer", err == null, err ?: "Benzer şarkılar, öneriler, türler ve listeler açık")
     }
     val lb = Graph.settings.listenbrainzUser
     if (lb.isNotBlank()) out += try {
-        val n = Lfm.lbListenCount(lb).optInt("listens")
+        val n = Catalog.lbListenCount(lb).optInt("listens")
         Status("ListenBrainz hesabı", true, if (n > 0) "$lb · $n dinleme" else "$lb · henüz dinleme yok")
     } catch (e: Exception) {
         Status("ListenBrainz hesabı", false, errorText(e, "Kullanıcı bulunamadı"))
+    }
+    out += if (Catalog.lbToken.isBlank()) {
+        Status("Dinlemeleri gönderme", null, "Kapalı: ListenBrainz anahtarını gir")
+    } else try {
+        val owner = Catalog.lbValidateToken()
+        Status("Dinlemeleri gönderme", true, "Dinlediğin şarkılar $owner hesabına işleniyor")
+    } catch (e: Exception) {
+        Status("Dinlemeleri gönderme", false, errorText(e, "Anahtar doğrulanamadı"))
     }
     return out
 }
@@ -187,12 +176,8 @@ private fun checkAll(): List<Status> {
 private fun GurfyConnectionSettings() {
     val s = Graph.settings
     val ctx = LocalContext.current
-    var key by remember { mutableStateOf(Lfm.apiKey) }
-    var secret by remember { mutableStateOf(Lfm.secret) }
-    var lfmUser by remember { mutableStateOf(s.lastfmUser) }
-    var password by remember { mutableStateOf("") }
     var lbUser by remember { mutableStateOf(s.listenbrainzUser) }
-    var connected by remember { mutableStateOf(Lfm.session.isNotBlank()) }
+    var lbToken by remember { mutableStateOf(Catalog.lbToken) }
     var busy by remember { mutableStateOf(false) }
     var statuses by remember { mutableStateOf<List<Status>?>(null) }
     var granted by remember { mutableStateOf(PhoneMusic.allowed(ctx)) }
@@ -204,10 +189,8 @@ private fun GurfyConnectionSettings() {
     }
 
     fun save() {
-        Lfm.apiKey = key
-        Lfm.secret = secret
-        s.lastfmUser = lfmUser
         s.listenbrainzUser = lbUser
+        Catalog.lbToken = lbToken
         Graph.version++
     }
 
@@ -216,91 +199,34 @@ private fun GurfyConnectionSettings() {
     Column {
         SettingsCard {
             InfoTitle(
-                "Last.fm",
-                "Benzer şarkılar, sana özel öneriler, türler, listeler ve istatistikler Last.fm ile çalışır. " +
-                    "Anahtar ücretsizdir; nasıl alınacağı aşağıda adım adım anlatılıyor. Dinlemeleri hesabına göndermek için " +
-                    "gizli anahtarı da gir ve bir kez bağlan; parolan saklanmaz.",
+                "ListenBrainz",
+                "Dinleme geçmişin (istatistikler, Sana özel öneriler, unuttukların) ListenBrainz'den okunur; " +
+                    "okumak için kullanıcı adı yeter. Dinlediğin şarkıların hesabına işlenmesi için kişisel anahtarını da gir. " +
+                    "Benzer şarkılar, türler ve listeler anahtarsız çalışır (Deezer, Apple Music).",
             )
             Guide(
-                "Last.fm anahtarı nasıl alınır?",
-                listOf(
-                    "Last.fm hesabın yoksa [last.fm/join](https://www.last.fm/join) sayfasından ücretsiz hesap aç " +
-                        "(e-posta adresine gelen onay bağlantısına dokunmayı unutma). Hesabın varsa " +
-                        "[last.fm/login](https://www.last.fm/login) sayfasından giriş yap.",
-                    "Giriş yaptıktan sonra [last.fm/api/account/create](https://www.last.fm/api/account/create) sayfasını aç. " +
-                        "Bu sayfa bir form gösterir; İngilizcedir ama doldurması kolaydır.",
-                    "Formu şöyle doldur: **Contact email** e-posta adresin, **Application name** \"Gurfy\", " +
-                        "**Application description** \"Kişisel müzik uygulaması\". **Callback URL** ve " +
-                        "**Application homepage** boş kalabilir. Sonra **Submit** düğmesine dokun.",
-                    "Açılan sayfada iki uzun kod görürsün: **API key** ve **Shared secret**. API key'i uzun basıp kopyala, " +
-                        "aşağıdaki \"API anahtarı\" kutusuna yapıştır. Shared secret'ı da \"Gizli anahtar\" kutusuna yapıştır.",
-                    "\"Last.fm kullanıcı adı\" kutusuna Last.fm'deki kullanıcı adını yaz (e-posta değil; profil sayfanda, " +
-                        "last.fm/user/... adresinin sonunda yazan ad).",
-                    "Dinlediğin şarkıların Last.fm hesabına işlenmesini istiyorsan parolanı yazıp **Last.fm'e bağlan**'a dokun. " +
-                        "Parola yalnızca bir kez kullanılır, telefonda saklanmaz. Öneriler bu adım olmadan da çalışır.",
-                    "En alttaki **Kaydet ve sına**'ya dokun. Durum bölümünde Last.fm satırında yeşil işaret görüyorsan tamamdır.",
-                ),
-                footer = "Kodları kaybedersen [last.fm/api/accounts](https://www.last.fm/api/accounts) sayfasından yeniden görebilirsin. " +
-                    "Öneriler dinleme geçmişinden çıkar; hesabın yeniyse birkaç gün dinledikten sonra dolmaya başlar.",
-            )
-            OutlinedTextField(key, { key = it }, singleLine = true, modifier = field, label = { Text("API anahtarı") })
-            OutlinedTextField(
-                secret, { secret = it }, singleLine = true, modifier = field, label = { Text("Gizli anahtar (shared secret)") },
-                visualTransformation = PasswordVisualTransformation(),
-            )
-            OutlinedTextField(lfmUser, { lfmUser = it }, singleLine = true, modifier = field, label = { Text("Last.fm kullanıcı adı") })
-            if (!connected) {
-                OutlinedTextField(
-                    password, { password = it }, singleLine = true, modifier = field, label = { Text("Last.fm parolası (yalnızca bağlanırken)") },
-                    visualTransformation = PasswordVisualTransformation(),
-                )
-            }
-            Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (connected) {
-                    Text("Bağlı: dinlemeler gönderiliyor", Modifier.weight(1f), color = MaterialTheme.colorScheme.secondary)
-                    OutlinedButton(onClick = { Lfm.session = ""; connected = false }) { Text("Bağlantıyı kes") }
-                } else {
-                    OutlinedButton(
-                        enabled = !busy && key.isNotBlank() && secret.isNotBlank() && lfmUser.isNotBlank() && password.isNotBlank(),
-                        onClick = {
-                            save()
-                            busy = true
-                            scope.launch {
-                                try {
-                                    withContext(Dispatchers.IO) { Lfm.login(lfmUser, password) }
-                                    connected = true
-                                    password = ""
-                                    Graph.toast("Last.fm'e bağlanıldı")
-                                } catch (e: Exception) {
-                                    Graph.toast(errorText(e, "Last.fm'e bağlanılamadı"))
-                                }
-                                busy = false
-                            }
-                        },
-                    ) { Text("Last.fm'e bağlan") }
-                }
-            }
-        }
-
-        SettingsCard {
-            InfoTitle(
-                "ListenBrainz (isteğe bağlı)",
-                "Haftalık keşif listen Sana özel önerilere karışır; anahtar gerekmez, kullanıcı adı yeterli.",
-            )
-            Guide(
-                "ListenBrainz hesabı nasıl açılır?",
+                "ListenBrainz nasıl bağlanır?",
                 listOf(
                     "[listenbrainz.org](https://listenbrainz.org) sitesini aç ve sağ üstteki **Sign in**'e dokun. Hesabın yoksa " +
                         "açılan MetaBrainz sayfasında **Create account** ile ücretsiz hesap aç.",
-                    "ListenBrainz keşif listesini senin dinlediklerinden hazırlar. Last.fm kullanıyorsan geçmişini aktarmak için " +
-                        "[Music services](https://listenbrainz.org/settings/music-services/details/) sayfasında Last.fm'i bağla.",
-                    "Aşağıdaki kutuya ListenBrainz kullanıcı adını yaz ve **Kaydet ve sına**'ya dokun.",
+                    "Aşağıdaki \"ListenBrainz kullanıcı adı\" kutusuna kullanıcı adını yaz.",
+                    "Dinlemelerin gönderilmesi için [listenbrainz.org/settings](https://listenbrainz.org/settings/) sayfasındaki " +
+                        "**User token**'ı kopyalayıp \"Kişisel anahtar\" kutusuna yapıştır.",
+                    "Eskiden Last.fm kullandıysan geçmişini [Import](https://listenbrainz.org/settings/import/) sayfasından " +
+                        "aktarabilirsin; öneriler hemen dolar.",
+                    "En alttaki **Kaydet ve sına**'ya dokun.",
                 ),
-                footer = "Haftalık keşif listesi yeterince dinleme biriktikten sonra, genellikle pazartesileri hazırlanır.",
+                footer = "İstatistikler günde bir hesaplanır; yeni hesapta ertesi gün dolar. Haftalık keşif listesi " +
+                    "yeterince dinleme biriktikten sonra, genellikle pazartesileri hazırlanır.",
             )
             OutlinedTextField(
                 lbUser, { lbUser = it }, singleLine = true, modifier = field,
                 label = { Text("ListenBrainz kullanıcı adı") }, placeholder = { Text("listenbrainz.org'daki adın") },
+            )
+            OutlinedTextField(
+                lbToken, { lbToken = it }, singleLine = true, modifier = field,
+                label = { Text("Kişisel anahtar (User token, isteğe bağlı)") },
+                visualTransformation = PasswordVisualTransformation(),
             )
         }
 

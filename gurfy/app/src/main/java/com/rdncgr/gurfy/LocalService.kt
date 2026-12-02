@@ -29,41 +29,40 @@ class LocalService(private val ctx: Context) : MusicService {
         Suggestion(artist, title, album, lib.find(artist, title) != null, url, note)
 
     override fun health(): JSONObject = JSONObject()
-        .put("lastfm", Lfm.ready).put("lastfm_session", Lfm.session.isNotBlank())
+        .put("listenbrainz_token", Catalog.lbToken.isNotBlank())
         .put("songs", lib.all().size)
 
-    // ------------------------------------------------------------- Last.fm geçmişi
+    // -------------------------------------------------------- ListenBrainz geçmişi
 
     /** "stats?user=…&period=…" gibi sunucu yollarını çözer. */
-    override fun lastfm(path: String): JSONObject {
+    override fun history(path: String): JSONObject {
         val name = path.substringBefore('?')
         val q = path.substringAfter('?', "").split('&').filter { '=' in it }.associate {
             it.substringBefore('=') to URLDecoder.decode(it.substringAfter('='), "UTF-8")
         }
         val user = q["user"].orEmpty()
         return when (name) {
-            "user" -> Lfm.userInfo(user)
-            "stats" -> Lfm.stats(user, q["period"] ?: "1month")
-            "recommend" -> Lfm.recommend(user, q["limit"]?.toIntOrNull() ?: 40, q["refresh"] == "true", q["lb_user"].orEmpty())
-            "top-library" -> Lfm.topLibrary(user, q["period"] ?: "1month", q["limit"]?.toIntOrNull() ?: 50)
-            "forgotten" -> Lfm.forgotten(user, q["limit"]?.toIntOrNull() ?: 40)
-            else -> throw IOException("Bilinmeyen Last.fm isteği: $name")
+            "stats" -> Catalog.stats(user, q["period"] ?: "1month")
+            "recommend" -> Catalog.recommend(user, q["limit"]?.toIntOrNull() ?: 40, q["refresh"] == "true")
+            "top-library" -> Catalog.topLibrary(user, q["period"] ?: "1month", q["limit"]?.toIntOrNull() ?: 50)
+            "forgotten" -> Catalog.forgotten(user, q["limit"]?.toIntOrNull() ?: 40)
+            else -> throw IOException("Bilinmeyen geçmiş isteği: $name")
         }
     }
 
-    override fun listenbrainzUser(user: String): JSONObject = Lfm.lbListenCount(user)
+    override fun listenbrainzUser(user: String): JSONObject = Catalog.lbListenCount(user)
 
     // ------------------------------------------------------------------ arama
 
-    /** Sunucu Last.fm'de arıyordu; telefonda anahtar gerektirmeyen YouTube Music şarkı araması. */
+    /** Telefonda YouTube Music şarkı araması (sunucu Deezer'da arıyor). */
     override fun search(q: String): List<Suggestion> =
         YouTube.search(q).take(25).map { suggestion(it.artist, it.title, url = it.url) }
 
     override fun similar(artist: String, title: String): List<Suggestion> =
-        Lfm.similarTracks(artist, title, 30).map { (a, t) -> suggestion(a, t) }
+        Catalog.similarTracks(artist, title, 30).map { (a, t) -> suggestion(a, t) }
 
     override fun charts(scope: String): List<Suggestion> =
-        Lfm.charts(if (scope == "world") "world" else "tr").map { suggestion(it.optString("artist"), it.optString("title")) }
+        Catalog.charts(if (scope == "world") "world" else "tr").map { (a, t) -> suggestion(a, t) }
 
     // ---------------------------------------------------------------- indirme
 
@@ -126,7 +125,6 @@ class LocalService(private val ctx: Context) : MusicService {
     private val backfill = JSONObject().put("running", false)
 
     override fun startGenreBackfill(): JSONObject {
-        if (!Lfm.ready) throw IOException("Last.fm anahtarı girilmemiş: Ayarlar > Bağlantılar")
         synchronized(backfill) {
             if (backfill.optBoolean("running")) return JSONObject(backfill.toString())
             backfill.keys().asSequence().toList().forEach { backfill.remove(it) }
@@ -145,7 +143,7 @@ class LocalService(private val ctx: Context) : MusicService {
                     set("current", "${r.artist} - ${r.title}")
                     try {
                         if (!r.genre.isNullOrBlank()) { inc("had_genre"); continue }
-                        val g = Lfm.genreFor(r.artist, r.title)
+                        val g = Catalog.genreFor(r.artist, r.title)
                         if (g.isEmpty()) { inc("not_found"); continue }
                         val joined = g.joinToString("; ")
                         lib.setGenre(r.id, joined)
@@ -182,7 +180,7 @@ class LocalService(private val ctx: Context) : MusicService {
         val json = Regex("""<script id="__NEXT_DATA__"[^>]*>(.*?)</script>""", RegexOption.DOT_MATCHES_ALL).find(page)?.groupValues?.get(1)
             ?: throw IOException("Spotify sayfası okunamadı (liste herkese açık mı?)")
         val entity = findKey(JSONObject(json), "trackList") ?: throw IOException("Spotify listesinde şarkı bulunamadı")
-        val tracks = Lfm.list(entity.optJSONArray("trackList")).mapNotNull { t ->
+        val tracks = Catalog.list(entity.optJSONArray("trackList")).mapNotNull { t ->
             val artist = t.optString("subtitle").replace(' ', ' ').split(Regex(""",\s*""")).first()
             t.optString("title").takeIf { it.isNotBlank() && artist.isNotBlank() }?.let { suggestion(artist, it) }
         }

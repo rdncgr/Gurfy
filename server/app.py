@@ -3,7 +3,7 @@ Gurfy müzik servisi
 ------------------
 Telefon uygulaması ile ev sunucusu arasındaki küçük yardımcı servis.
 
-- Last.fm üzerinden benzer şarkı önerir ve şarkı arar
+- Deezer üzerinden benzer şarkı önerir ve şarkı arar; dinleme geçmişini ListenBrainz'ten okur
 - Önerilen şarkıyı yt-dlp ile indirir, etiketler, Navidrome müzik klasörüne koyar
 - Spotify veya YouTube çalma listesini okuyup hangi şarkıların eksik olduğunu söyler
 
@@ -30,7 +30,6 @@ from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from pydantic import BaseModel
 
 API_KEY = os.getenv("API_KEY", "")
-LASTFM_API_KEY = os.getenv("LASTFM_API_KEY", "")
 MUSIC_DIR = Path(os.getenv("MUSIC_DIR", "/music"))
 NAVIDROME_URL = os.getenv("NAVIDROME_URL", "").rstrip("/")
 NAVIDROME_USER = os.getenv("NAVIDROME_USER", "")
@@ -251,18 +250,128 @@ def start_scan():
         pass
 
 
-# -------------------------------------------------------------------- Last.fm
+# ------------------------------------------------------------- Deezer ve Apple
+# Şarkı kataloğu (arama, benzer sanatçılar, sanatçının sevilen şarkıları, albüm, tür) Deezer'dan,
+# Türkiye listesi Apple Music'ten. İkisi de anahtar istemez. Last.fm 1 Aralık 2026'dan beri okumada
+# ücretli üyelik istediği için kullanılmıyor; dinleme geçmişi ListenBrainz'den okunur.
+# Deezer sınırı: 5 saniyede 50 istek. Hepsi tek kapıdan geçer.
 
-def lastfm(method: str, **params):
-    if not LASTFM_API_KEY:
-        raise HTTPException(503, "LASTFM_API_KEY ayarlanmamış")
-    q = {"method": method, "api_key": LASTFM_API_KEY, "format": "json", "autocorrect": 1}
-    q.update(params)
-    r = requests.get("https://ws.audioscrobbler.com/2.0/", params=q, timeout=15)
-    data = r.json()
-    if "error" in data:
-        return {}
-    return data
+DEEZER = "https://api.deezer.com/"
+_dz_gate = threading.Lock()
+_dz_last = [0.0]
+TURKISH_CHARS = re.compile(r"[çğıöşüÇĞİÖŞÜ]")
+
+
+def deezer(path: str, **params) -> dict:
+    for attempt in range(3):
+        with _dz_gate:
+            wait = 0.11 - (time.time() - _dz_last[0])
+            if wait > 0:
+                time.sleep(wait)
+            _dz_last[0] = time.time()
+        try:
+            r = requests.get(DEEZER + path, params=params, timeout=15)
+            data = r.json()
+        except requests.RequestException as e:
+            raise HTTPException(502, f"Deezer'e ulaşılamadı: {type(e).__name__}")
+        except ValueError:
+            raise HTTPException(502, f"Deezer geçersiz yanıt verdi (HTTP {r.status_code})")
+        err = data.get("error") if isinstance(data, dict) else None
+        if not err:
+            return data
+        if err.get("code") == 4:  # istek sınırı: kısa bekleyip yeniden dene
+            time.sleep(1 + attempt)
+            continue
+        if err.get("code") == 800:  # bulunamadı
+            return {}
+        raise HTTPException(502, f"Deezer hatası: {err.get('message') or err.get('code')}")
+    raise HTTPException(502, "Deezer istek sınırı aşıldı; biraz sonra dene")
+
+
+def dz_track_brief(t: dict) -> dict:
+    return {"artist": (t.get("artist") or {}).get("name", ""), "title": t.get("title", "")}
+
+
+def dz_search_tracks(q: str, limit: int = 25) -> List[dict]:
+    data = deezer("search/track", q=q, limit=limit)
+    return [dz_track_brief(t) for t in data.get("data", []) if t.get("title")]
+
+
+def dz_find_track(artist: str, title: str) -> Optional[dict]:
+    """Sanatçı + şarkı adına en uyan Deezer şarkısı."""
+    rows = deezer("search/track", q=f'artist:"{artist}" track:"{title}"', limit=5).get("data", [])
+    if not rows:
+        rows = deezer("search/track", q=f"{artist} {title}", limit=5).get("data", [])
+    a, t = norm(artist), norm(title)
+    for x in rows:
+        if norm((x.get("artist") or {}).get("name", "")) == a and norm(x.get("title", "")) == t:
+            return x
+    return rows[0] if rows else None
+
+
+def dz_artist_id(name: str) -> Optional[int]:
+    def build():
+        rows = deezer("search/artist", q=name, limit=5).get("data", [])
+        key = norm(name)
+        for a in rows:
+            if norm(a.get("name", "")) == key:
+                return a.get("id")
+        return rows[0].get("id") if rows else None
+    return cached(("dz-artist", norm(name)), 7 * 24 * 3600, build) if norm(name) else None
+
+
+def dz_similar_artists(name: str, limit: int = 20) -> List[tuple]:
+    """Deezer'ın "benzer sanatçılar"ı: [(ad, 0..1 puan)], sıraya göre azalan."""
+    def build():
+        aid = dz_artist_id(name)
+        if not aid:
+            return []
+        rows = [a for a in deezer(f"artist/{aid}/related", limit=limit).get("data", []) if a.get("name")]
+        n = max(len(rows), 1)
+        return [(a["name"], 1.0 - i / n * 0.7) for i, a in enumerate(rows)]
+    return cached(("dz-similar", norm(name), limit), 7 * 24 * 3600, build)
+
+
+def dz_artist_top(name: str, limit: int = 5) -> List[dict]:
+    """Sanatçının Deezer'da en çok dinlenen şarkıları."""
+    def build():
+        aid = dz_artist_id(name)
+        if not aid:
+            return []
+        return [dz_track_brief(t) for t in deezer(f"artist/{aid}/top", limit=limit).get("data", []) if t.get("title")]
+    return cached(("dz-top", norm(name), limit), 24 * 3600, build)
+
+
+def dz_artist_mix(name: str, limit: int = 40) -> List[dict]:
+    """Sanatçının Deezer "radyosu": kendisinin ve benzerlerinin şarkılarından karışım."""
+    def build():
+        aid = dz_artist_id(name)
+        if not aid:
+            return []
+        return [dz_track_brief(t) for t in deezer(f"artist/{aid}/radio", limit=limit).get("data", []) if t.get("title")]
+    return cached(("dz-mix", norm(name), limit), 6 * 3600, build)
+
+
+def deezer_check() -> Optional[str]:
+    """Deezer'a ulaşılıyor mu (10 dakika önbellek). Hata metni ya da None."""
+    def build():
+        try:
+            deezer("chart/0/tracks", limit=1)
+            return ""
+        except HTTPException as e:
+            return e.detail
+    return cached(("deezer-check",), 600, build) or None
+
+
+def apple_top_tr(limit: int) -> List[dict]:
+    """Apple Music Türkiye'de en çok dinlenen şarkılar."""
+    try:
+        r = requests.get(f"https://itunes.apple.com/tr/rss/topsongs/limit={limit}/json", timeout=15)
+        entries = r.json().get("feed", {}).get("entry", [])
+    except (requests.RequestException, ValueError) as e:
+        raise HTTPException(502, f"Apple Music listesi alınamadı: {type(e).__name__}")
+    return [{"artist": e.get("im:artist", {}).get("label", ""), "title": e.get("im:name", {}).get("label", "")}
+            for e in as_list(entries) if e.get("im:name")]
 
 
 def as_list(x):
@@ -272,7 +381,7 @@ def as_list(x):
 
 
 # ---------------------------------------------------------------- ListenBrainz
-# Benzer sanatçılarda Last.fm'e ikinci kaynak, kişisel haftalık keşif listesi.
+# Benzer sanatçılarda Deezer'e ikinci kaynak, dinleme geçmişi ve kişisel haftalık keşif listesi.
 # Okuma için anahtar gerekmez; yalnızca kullanıcı adı. Sanatçılar MusicBrainz kimliğiyle (MBID) tanınır.
 
 LB_UA = {"User-Agent": "GurfyServis/1.0 ( https://github.com/rdncgr/Gurfy )", "Accept": "application/json"}
@@ -358,21 +467,18 @@ def lb_similar_artists(name: str) -> List[tuple]:
     return cached(("lb-similar", norm(name)), 7 * 24 * 3600, build)
 
 
-def lfm_similar_artists(name: str, limit: int = 20) -> List[tuple]:
-    if not LASTFM_API_KEY:
-        return []
-    data = lastfm("artist.getSimilar", artist=name, limit=limit)
-    return [(x.get("name", ""), float(x.get("match") or 0))
-            for x in as_list(data.get("similarartists", {}).get("artist")) if x.get("name")]
-
-
 def similar_artists(name: str, limit: int = 12) -> List[tuple]:
-    """Last.fm ve ListenBrainz birleşik: ikisinin de benzer dediği sanatçılar öne çıkar."""
+    """Deezer ve ListenBrainz birleşik: ikisinin de benzer dediği sanatçılar öne çıkar."""
+    def safe(fn):
+        try:
+            return fn(name)
+        except HTTPException:
+            return []
     with ThreadPoolExecutor(2) as ex:
-        f_lfm = ex.submit(lfm_similar_artists, name, 25)
-        f_lb = ex.submit(lb_similar_artists, name)
-        lists = [f_lfm.result(), f_lb.result()]
-    # Last.fm verisi daha geniş (özellikle arabesk / halk): ana kaynak o, ListenBrainz daha düşük ağırlıkla
+        f_dz = ex.submit(safe, dz_similar_artists)
+        f_lb = ex.submit(safe, lb_similar_artists)
+        lists = [f_dz.result(), f_lb.result()]
+    # Deezer verisi daha geniş (özellikle Türkçe müzik): ana kaynak o, ListenBrainz daha düşük ağırlıkla
     # eklenir; ikisinin de benzer dediği sanatçı, iki puanın küçüğü kadar ek puan alır.
     weights = (1.0, 0.6)
     score, label, per = {}, {}, ({}, {})
@@ -394,6 +500,8 @@ def lb_get(path: str, **params):
     r = requests.get("https://api.listenbrainz.org/1/" + path, headers=LB_UA, params=params, timeout=20)
     if r.status_code == 404:
         raise HTTPException(404, "ListenBrainz kullanıcısı bulunamadı")
+    if r.status_code == 204:
+        return {}  # istatistik henüz hesaplanmadı
     if r.status_code != 200:
         raise HTTPException(502, f"ListenBrainz cevap vermedi ({r.status_code})")
     return r.json()
@@ -427,27 +535,26 @@ def similar_tracks(artist: str, title: str, limit: int) -> List[dict]:
             seen.add(key)
             out.append({"artist": a, "title": t})
 
-    if title:
-        data = lastfm("track.getSimilar", artist=artist, track=title, limit=limit)
-        for t in as_list(data.get("similartracks", {}).get("track")):
-            add(t.get("artist", {}).get("name", ""), t.get("name", ""))
-
-    # Şarkıya göre sonuç azsa sanatçıya göre tamamla
-    if len(out) < limit // 2 and artist:
+    if not artist:
+        return []
+    # Deezer'ın sanatçı karışımı (kendisi + benzerleri); şarkı bazında benzerlik Deezer'da yok
+    for t in dz_artist_mix(artist, limit):
+        add(t["artist"], t["title"])
+    # Az kaldıysa benzer sanatçıların sevilen şarkılarıyla tamamla
+    if len(out) < limit // 2:
         names = [n for n, _ in similar_artists(artist, 8)]
         for name in [artist] + names:
             if len(out) >= limit:
                 break
-            top = lastfm("artist.getTopTracks", artist=name, limit=3)
-            for t in as_list(top.get("toptracks", {}).get("track")):
-                add(t.get("artist", {}).get("name", name), t.get("name", ""))
+            for t in dz_artist_top(name, 3):
+                add(t["artist"] or name, t["title"])
     return out[:limit]
 
 
 def album_of(artist: str, title: str) -> Optional[str]:
     try:
-        data = lastfm("track.getInfo", artist=artist, track=title)
-        return data.get("track", {}).get("album", {}).get("title") or None
+        t = dz_find_track(artist, title)
+        return ((t or {}).get("album") or {}).get("title") or None
     except Exception:
         return None
 
@@ -561,7 +668,7 @@ def run_job(job: dict) -> bool:
     if in_library(artist, title):
         job["status"], job["message"] = "exists", "Zaten kütüphanede"
         return False
-    album = job["album"] or (album_of(artist, title) if LASTFM_API_KEY else None)
+    album = job["album"] or (album_of(artist, title))
     folder = MUSIC_DIR / safe_name(artist) / safe_name(album or SINGLES_FOLDER)
     base = folder / safe_name(title)
     final = Path(str(base) + ".m4a")
@@ -806,7 +913,8 @@ def health():
     _pot["checked"] = 0  # sağlık kontrolünde adresleri yeniden dene
     pot = pot_url()
     import shutil
-    return {"ok": True, "lastfm": bool(LASTFM_API_KEY), "navidrome": nav,
+    dz_error = deezer_check()
+    return {"ok": True, "deezer": dz_error is None, "deezer_error": dz_error, "navidrome": nav,
             "youtube_ipv6": youtube_ipv6(),
             "po_token": pot is not None, "po_token_url": pot or ", ".join(_pot["tried"]), "js_runtime": shutil.which("deno") is not None,
             "download_delay": [DOWNLOAD_DELAY_MIN, DOWNLOAD_DELAY_MAX],
@@ -851,7 +959,7 @@ document.getElementById('addr').textContent = location.origin;
 const items = h => [
  ["Navidrome", h.navidrome, h.navidrome ? "Bağlı; indirilen şarkılar kütüphaneye eklenir" : (h.navidrome_error || "Bağlanılamıyor")],
  ["Müzik klasörü", h.music_dir_writable, h.music_dir_writable ? "Yazılabilir" : "Servis müzik klasörüne yazamıyor"],
- ["Last.fm", h.lastfm, h.lastfm ? "Benzer şarkılar, türler ve öneriler açık" : "YAML'da LASTFM_API_KEY yok"],
+ ["Deezer", h.deezer, h.deezer ? "Arama, benzer şarkılar, türler ve öneriler açık" : (h.deezer_error || "Ulaşılamıyor")],
  ["YouTube indirme", h.yt_dlp ? true : false, h.yt_dlp ? "yt-dlp " + h.yt_dlp : "yt-dlp kurulu değil"],
  ["YouTube bot koruması", h.po_token, h.po_token ? "PO token sağlayıcısı çalışıyor" : "bgutil-provider konteynerine ulaşılamıyor"],
  ["YouTube IPv6", h.youtube_ipv6, h.youtube_ipv6 ? "IPv6 ile çıkılıyor" : "Yalnızca IPv4; bot engeli daha sık olabilir"],
@@ -893,9 +1001,7 @@ def similar(artist: str, title: str = "", limit: int = 30):
 
 @app.get("/search", dependencies=[Depends(auth)])
 def search(q: str, limit: int = 25):
-    data = lastfm("track.search", track=q, limit=max(1, min(limit, 50)))
-    found = as_list(data.get("results", {}).get("trackmatches", {}).get("track"))
-    tracks = [{"artist": t.get("artist", ""), "title": t.get("name", "")} for t in found if t.get("name")]
+    tracks = dz_search_tracks(q, max(1, min(limit, 50)))
     for t in tracks:
         t["in_library"] = in_library(t["artist"], t["title"])
     return {"tracks": tracks}
@@ -1340,14 +1446,14 @@ def radios(refresh: bool = False, scope: str = "tr"):
     return data
 
 
-# ------------------------------------------------------------- listeler (Last.fm)
+# ------------------------------------------------- listeler (Apple Music, Deezer)
 
 chart_cache = {}
 
 
 @app.get("/charts", dependencies=[Depends(auth)])
 def charts(scope: str = "tr", limit: int = 50):
-    """Türkiye'de / dünyada en çok dinlenen şarkılar (Last.fm). 1 saat önbellekte tutulur."""
+    """Türkiye'de (Apple Music) / dünyada (Deezer) en çok dinlenen şarkılar. 1 saat önbellekte tutulur."""
     scope = "world" if scope == "world" else "tr"
     limit = max(1, min(limit, 100))
     hit = chart_cache.get((scope, limit))
@@ -1355,12 +1461,9 @@ def charts(scope: str = "tr", limit: int = 50):
         tracks = hit[1]
     else:
         if scope == "world":
-            data = lastfm("chart.getTopTracks", limit=limit)
+            tracks = [dz_track_brief(t) for t in deezer("chart/0/tracks", limit=limit).get("data", []) if t.get("title")]
         else:
-            data = lastfm("geo.getTopTracks", country="Turkey", limit=limit)
-        tracks = [{"artist": (t.get("artist") or {}).get("name", ""), "title": t.get("name", ""),
-                   "listeners": int(t.get("listeners") or 0)}
-                  for t in as_list(data.get("tracks", {}).get("track")) if t.get("name")]
+            tracks = apple_top_tr(limit)
         chart_cache[(scope, limit)] = (time.time(), tracks)
     out = [dict(t) for t in tracks]
     for t in out:
@@ -1368,35 +1471,31 @@ def charts(scope: str = "tr", limit: int = 50):
     return {"scope": scope, "tracks": out}
 
 
-# ------------------------------------------------------- Last.fm dinleme geçmişi
+# ------------------------------------------------------ ListenBrainz dinleme geçmişi
 #
-# Navidrome dinlenen şarkıları Last.fm hesabına yazıyor (scrobble). Kullanıcı adıyla bu geçmiş okunur:
-# istatistikler, geçmişe göre öneriler ve "unuttukların". Okumak için yetki gerekmez.
+# Navidrome dinlenen şarkıları ListenBrainz hesabına yazıyor. Kullanıcı adıyla bu geçmiş okunur
+# (anahtar gerekmez): istatistikler, geçmişe göre öneriler ve "unuttukların". ListenBrainz
+# istatistikleri günde bir hesaplar; yeni hesapta ilk gün boş gelebilir.
 
 from concurrent.futures import ThreadPoolExecutor
 from itertools import zip_longest
 
-LASTFM_PERIODS = {"7day", "1month", "3month", "6month", "12month", "overall"}
-_lfm_cache = {}  # anahtar -> (zaman, veri)
+# Uygulamadaki dönem adları -> ListenBrainz aralıkları
+PERIODS = {"7day": "week", "1month": "month", "3month": "quarter", "6month": "half_yearly",
+           "12month": "year", "overall": "all_time"}
+_cache = {}  # anahtar -> (zaman, veri)
 
 
 def cached(key, ttl: int, fn):
-    hit = _lfm_cache.get(key)
+    hit = _cache.get(key)
     if hit and time.time() - hit[0] < ttl:
         return hit[1]
     data = fn()
-    _lfm_cache[key] = (time.time(), data)
-    if len(_lfm_cache) > 300:
-        for k in sorted(_lfm_cache, key=lambda k: _lfm_cache[k][0])[:100]:
-            _lfm_cache.pop(k, None)
+    _cache[key] = (time.time(), data)
+    if len(_cache) > 300:
+        for k in sorted(_cache, key=lambda k: _cache[k][0])[:100]:
+            _cache.pop(k, None)
     return data
-
-
-def lfm_image(obj) -> Optional[str]:
-    imgs = [i.get("#text") for i in as_list((obj or {}).get("image")) if i.get("#text")]
-    url = imgs[-1] if imgs else None
-    # Last.fm sanatçı görsellerini kaldırdı; hepsi aynı yıldız resmi
-    return None if url and "2a96cbd8b46e442fc41c2b86b821562f" in url else url
 
 
 def song_brief(s: Optional[dict]) -> Optional[dict]:
@@ -1415,66 +1514,78 @@ def with_library(tracks: List[dict]) -> List[dict]:
     return tracks
 
 
-def lfm_user(user: str) -> dict:
-    data = lastfm("user.getInfo", user=user)
-    u = data.get("user")
-    if not u:
-        raise HTTPException(404, "Last.fm kullanıcısı bulunamadı")
-    return u
+def need_user(user: str) -> str:
+    if not user.strip():
+        raise HTTPException(400, "ListenBrainz kullanıcı adı girilmemiş: Ayarlar > Bağlantılar")
+    return user.strip()
+
+
+def lb_stats(user: str, kind: str, period: str, count: int) -> List[dict]:
+    """ListenBrainz istatistiği; 100'den fazlası sayfa sayfa alınır."""
+    rng = PERIODS.get(period, "month")
+    key = {"artists": "artists", "recordings": "recordings", "release-groups": "release_groups"}[kind]
+    out = []
+    while len(out) < count:
+        n = min(100, count - len(out))
+        data = lb_get(f"stats/user/{quote(user)}/{kind}", range=rng, count=n, offset=len(out))
+        rows = (data.get("payload") or {}).get(key) or []
+        out += rows
+        if len(rows) < n:
+            break
+    return out
+
+
+def caa_image(row: dict) -> Optional[str]:
+    mbid = row.get("caa_release_mbid")
+    return f"https://coverartarchive.org/release/{mbid}/front-250" if mbid else None
 
 
 def top_tracks(user: str, period: str, limit: int) -> List[dict]:
-    data = lastfm("user.getTopTracks", user=user, period=period, limit=limit)
-    return [{"artist": (t.get("artist") or {}).get("name", ""), "title": t.get("name", ""),
-             "plays": int(t.get("playcount") or 0)}
-            for t in as_list(data.get("toptracks", {}).get("track")) if t.get("name")]
+    return [{"artist": r.get("artist_name", ""), "title": r.get("track_name", ""),
+             "plays": int(r.get("listen_count") or 0)}
+            for r in lb_stats(user, "recordings", period, limit) if r.get("track_name")]
 
 
 def top_artists(user: str, period: str, limit: int) -> List[dict]:
-    data = lastfm("user.getTopArtists", user=user, period=period, limit=limit)
-    return [{"name": a.get("name", ""), "plays": int(a.get("playcount") or 0), "image": lfm_image(a)}
-            for a in as_list(data.get("topartists", {}).get("artist")) if a.get("name")]
+    return [{"name": r.get("artist_name", ""), "plays": int(r.get("listen_count") or 0), "image": None}
+            for r in lb_stats(user, "artists", period, limit) if r.get("artist_name")]
 
 
 def top_albums(user: str, period: str, limit: int) -> List[dict]:
-    data = lastfm("user.getTopAlbums", user=user, period=period, limit=limit)
-    return [{"name": a.get("name", ""), "artist": (a.get("artist") or {}).get("name", ""),
-             "plays": int(a.get("playcount") or 0), "image": lfm_image(a)}
-            for a in as_list(data.get("topalbums", {}).get("album")) if a.get("name")]
+    return [{"name": r.get("release_group_name", ""), "artist": r.get("artist_name", ""),
+             "plays": int(r.get("listen_count") or 0), "image": caa_image(r)}
+            for r in lb_stats(user, "release-groups", period, limit) if r.get("release_group_name")]
 
 
-@app.get("/lastfm/user", dependencies=[Depends(auth)])
-def lastfm_user_info(user: str):
-    u = lfm_user(user)
-    return {"name": u.get("name"), "realname": u.get("realname") or "",
-            "playcount": int(u.get("playcount") or 0), "image": lfm_image(u),
-            "registered": int((u.get("registered") or {}).get("unixtime") or 0),
-            "url": u.get("url")}
+def lb_listen_count(user: str) -> int:
+    return int((lb_get(f"user/{quote(user)}/listen-count").get("payload") or {}).get("count") or 0)
 
 
-@app.get("/lastfm/stats", dependencies=[Depends(auth)])
-def lastfm_stats(user: str, period: str = "1month"):
+@app.get("/history/stats", dependencies=[Depends(auth)])
+def history_stats(user: str, period: str = "1month"):
     """En çok dinlenen sanatçılar, şarkılar, albümler (dönem: 7day, 1month, 12month, overall)."""
-    if period not in LASTFM_PERIODS:
+    user = need_user(user)
+    if period not in PERIODS:
         period = "1month"
 
     def build():
         with ThreadPoolExecutor(4) as ex:
-            fu = ex.submit(lfm_user, user)
+            fu = ex.submit(lb_listen_count, user)
             fa = ex.submit(top_artists, user, period, 10)
             ft = ex.submit(top_tracks, user, period, 25)
             fb = ex.submit(top_albums, user, period, 10)
-            u, artists, tracks, albums = fu.result(), fa.result(), ft.result(), fb.result()
-        return {"user": user, "period": period, "total": int(u.get("playcount") or 0),
+            total, artists, tracks, albums = fu.result(), fa.result(), ft.result(), fb.result()
+        return {"user": user, "period": period, "total": total,
                 "artists": artists, "tracks": with_library(tracks), "albums": albums}
 
     return cached(("stats", norm(user), period), 600, build)
 
 
-@app.get("/lastfm/recommend", dependencies=[Depends(auth)])
-def lastfm_recommend(user: str = "", limit: int = 40, refresh: bool = False, lb_user: str = ""):
+@app.get("/history/recommend", dependencies=[Depends(auth)])
+def history_recommend(user: str, limit: int = 40, refresh: bool = False):
     """Son 1 ay ve 1 yılda en çok dinlenen sanatçılara benzeyen, az dinlenmiş sanatçıların sevilen
-    şarkılarından kütüphanede olmayanlar."""
+    şarkılarından kütüphanede olmayanlar + ListenBrainz'in haftalık keşif listesi."""
+    user = need_user(user)
     limit = max(5, min(limit, 80))
 
     def build():
@@ -1505,10 +1616,11 @@ def lastfm_recommend(user: str = "", limit: int = 40, refresh: bool = False, lb_
         picks = sorted(score, key=score.get, reverse=True)[:max(8, limit // 3)]
 
         def tracks_of(name):
-            data = lastfm("artist.getTopTracks", artist=name, limit=5)
-            return [{"artist": (t.get("artist") or {}).get("name", name), "title": t.get("name", ""),
-                     "because": because.get(name, "")}
-                    for t in as_list(data.get("toptracks", {}).get("track")) if t.get("name")]
+            try:
+                top = dz_artist_top(name, 5)
+            except HTTPException:
+                return []
+            return [{"artist": t["artist"] or name, "title": t["title"], "because": because.get(name, "")} for t in top]
 
         with ThreadPoolExecutor(5) as ex:
             per_artist = list(ex.map(tracks_of, picks))
@@ -1524,36 +1636,34 @@ def lastfm_recommend(user: str = "", limit: int = 40, refresh: bool = False, lb_
 
     key = ("recommend", norm(user), limit)
     if refresh:
-        _lfm_cache.pop(key, None)
-        _lfm_cache.pop(("lb-explore", norm(lb_user)), None)
-    tracks = cached(key, 6 * 3600, build) if user else []
-    if lb_user:
-        try:
-            lb = [t for t in with_library(lb_exploration(lb_user)[:limit]) if not t["in_library"]]
-        except HTTPException:
-            lb = []
-        # İki kaynağı sırayla karıştır, aynı şarkıyı bir kez göster
-        seen, mixed = set(), []
-        for pair in zip_longest(tracks, lb):
-            for t in pair:
-                k = (norm(t["artist"]), norm(t["title"])) if t else None
-                if t and k not in seen:
-                    seen.add(k)
-                    mixed.append(t)
-        tracks = mixed[:limit]
-    return {"tracks": tracks}
+        _cache.pop(key, None)
+        _cache.pop(("lb-explore", norm(user)), None)
+    tracks = cached(key, 6 * 3600, build)
+    try:
+        lb = [t for t in with_library(lb_exploration(user)[:limit]) if not t["in_library"]]
+    except HTTPException:
+        lb = []
+    # İki kaynağı sırayla karıştır, aynı şarkıyı bir kez göster
+    seen, mixed = set(), []
+    for pair in zip_longest(tracks, lb):
+        for t in pair:
+            k = (norm(t["artist"]), norm(t["title"])) if t else None
+            if t and k not in seen:
+                seen.add(k)
+                mixed.append(t)
+    return {"tracks": mixed[:limit]}
 
 
 @app.get("/listenbrainz/user", dependencies=[Depends(auth)])
 def listenbrainz_user(user: str):
-    data = lb_get(f"user/{quote(user)}/listen-count")
-    return {"name": user, "listens": int((data.get("payload") or {}).get("count") or 0)}
+    return {"name": user, "listens": lb_listen_count(need_user(user))}
 
 
-@app.get("/lastfm/top-library", dependencies=[Depends(auth)])
-def lastfm_top_library(user: str, period: str = "1month", limit: int = 50):
+@app.get("/history/top-library", dependencies=[Depends(auth)])
+def history_top_library(user: str, period: str = "1month", limit: int = 50):
     """Dönemin en çok dinlenen şarkılarından kütüphanede olanlar (sana özel karışık için)."""
-    if period not in LASTFM_PERIODS:
+    user = need_user(user)
+    if period not in PERIODS:
         period = "1month"
     limit = max(5, min(limit, 100))
 
@@ -1564,9 +1674,10 @@ def lastfm_top_library(user: str, period: str = "1month", limit: int = 50):
     return {"tracks": cached(("top-library", norm(user), period, limit), 3600, build)}
 
 
-@app.get("/lastfm/forgotten", dependencies=[Depends(auth)])
-def lastfm_forgotten(user: str, limit: int = 40):
+@app.get("/history/forgotten", dependencies=[Depends(auth)])
+def history_forgotten(user: str, limit: int = 40):
     """Bir zamanlar çok dinlenip son 3 aydır hiç dinlenmeyen şarkılar (kütüphanede olanlar)."""
+    user = need_user(user)
     limit = max(5, min(limit, 100))
 
     def build():
@@ -1904,23 +2015,23 @@ def recognize_audio(body: bytes = Body(..., media_type="audio/wav")):
 
 # ----------------------------------------------------------------------- türler
 #
-# Navidrome türü dosyadaki etiketten okur. Tür Last.fm etiketlerinden çıkarılır (önce şarkının,
+# Navidrome türü dosyadaki etiketten okur. Tür Deezer'daki albüm türünden çıkarılır (önce şarkının,
 # yoksa sanatçının etiketleri), Türkçe ve tutarlı isimlere çevrilir.
 
 GENRE_RULES = [
     (r"arabesk|arabesque", "Arabesk"),
     (r"fantezi", "Fantezi"),
-    (r"t[üu]rk[üu]\b|halk m|turkish folk|anatolian folk|bozlak|zeybek", "Türk Halk Müziği"),
+    (r"t[üu]rk[üu]\b|\bhalk\b|turkish folk|anatolian folk|bozlak|zeybek", "Türk Halk Müziği"),
     (r"sanat m|turkish classical|ottoman|\btsm\b", "Türk Sanat Müziği"),
     (r"anatolian rock|anadolu rock", "Anadolu Rock"),
     (r"\brap\b|hip.?hop|\btrap\b|drill", "Rap"),
     (r"metal", "Metal"),
     (r"punk", "Punk"),
     (r"rock|grunge", "Rock"),
-    (r"electro|\bedm\b|techno|house|trance|dubstep|synth|drum and bass|dnb", "Elektronik"),
-    (r"dance|disco", "Dans"),
-    (r"jazz|swing", "Caz"),
-    (r"classical|orchestral|baroque|opera", "Klasik"),
+    (r"electro|elektronik|\bedm\b|techno|house|trance|dubstep|synth|drum and bass|dnb", "Elektronik"),
+    (r"dance|\bdans\b|disco", "Dans"),
+    (r"jazz|\bcaz\b|swing", "Caz"),
+    (r"classical|klasik|orchestral|baroque|opera", "Klasik"),
     (r"r&b|\brnb\b|soul|funk", "R&B / Soul"),
     (r"latin|reggaeton|salsa|bachata", "Latin"),
     (r"reggae|ska\b", "Reggae"),
@@ -1928,33 +2039,21 @@ GENRE_RULES = [
     (r"blues", "Blues"),
     (r"country", "Country"),
     (r"indie", "Indie"),
-    (r"alternative", "Alternatif"),
+    (r"alternative|alternatif", "Alternatif"),
     (r"chill|lounge|ambient|lo.?fi|downtempo", "Chill"),
-    (r"folk|singer.?songwriter", "Folk"),
-    (r"acoustic", "Akustik"),
+    (r"folk|singer.?songwriter|söz yazar", "Folk"),
+    (r"acoustic|akustik", "Akustik"),
     (r"pop", "Pop"),
 ]
 GENRE_RULES = [(re.compile(rx, re.I), g) for rx, g in GENRE_RULES]
 TURKISH_TAG = re.compile(r"turk|türk|turkce|türkçe|turkey|türkiye|anatolia", re.I)
 TURKISH_PREFIX = {"Pop": "Türkçe Pop", "Rock": "Türkçe Rock", "Rap": "Türkçe Rap", "Folk": "Türk Halk Müziği"}
 _genre_artist_cache = {}
-_lastfm_gate = threading.Lock()
-_lastfm_last = [0.0]
 
 
-def lastfm_slow(method: str, **params):
-    """Toplu işlerde Last.fm'i yormamak için saniyede en fazla ~4 istek."""
-    with _lastfm_gate:
-        wait = 0.25 - (time.time() - _lastfm_last[0])
-        if wait > 0:
-            time.sleep(wait)
-        _lastfm_last[0] = time.time()
-    return lastfm(method, **params)
-
-
-def genres_from_tags(tags: List[dict]) -> List[str]:
+def genres_from_tags(tags: List[dict], turkish: bool = False) -> List[str]:
     tags = [t for t in tags if int(t.get("count") or 0) >= 10 and t.get("name")]
-    turkish = any(TURKISH_TAG.search(t["name"]) for t in tags[:8])
+    turkish = turkish or any(TURKISH_TAG.search(t["name"]) for t in tags[:8])
     out = []
     for t in tags[:12]:
         name = t["name"].lower()
@@ -1970,19 +2069,70 @@ def genres_from_tags(tags: List[dict]) -> List[str]:
     return out
 
 
-def genre_for(artist: str, title: str) -> List[str]:
-    if not LASTFM_API_KEY or not artist:
+def dz_album_genres(track: Optional[dict]) -> List[dict]:
+    """Deezer şarkısının albüm türleri, etiket biçiminde."""
+    album_id = ((track or {}).get("album") or {}).get("id")
+    if not album_id:
         return []
+    data = deezer(f"album/{album_id}")
+    return [{"name": g.get("name", ""), "count": 100} for g in (data.get("genres") or {}).get("data", []) if g.get("name")]
+
+
+_apple_gate = threading.Lock()
+_apple_last = [0.0]
+
+
+def apple_genre(term: str, artist: str) -> List[dict]:
+    """Apple Music Türkiye mağazasındaki tür ("Türkçe Pop", "Arabesk", "Türk Halk Müziği"…), etiket biçiminde.
+    Apple dakikada ~20 isteğe izin veriyor; istekler sıraya girer."""
+    with _apple_gate:
+        wait = 3.1 - (time.time() - _apple_last[0])
+        if wait > 0:
+            time.sleep(wait)
+        _apple_last[0] = time.time()
+        try:
+            r = requests.get("https://itunes.apple.com/search", timeout=15, params={
+                "term": term, "entity": "song", "country": "tr", "lang": "tr_tr", "limit": 5})
+            rows = r.json().get("results", []) if r.status_code == 200 else []
+        except (requests.RequestException, ValueError):
+            rows = []
+    # İlk sonuç bazen "Dünya" gibi eşlenemeyen bir tür ya da başkasının remiksi; ilk 5 sonuçta eşlenebilen
+    # türler oylanır, sanatçısı tutan sonucun oyu 3 sayılır
+    votes = {}
+    for x in rows:
+        g = x.get("primaryGenreName") or ""
+        if any(rx.search(g) for rx, _ in GENRE_RULES):
+            votes[g] = votes.get(g, 0) + (3 if norm(x.get("artistName", "")) == norm(artist) else 1)
+    best = max(votes, key=votes.get) if votes else None
+    return [{"name": best, "count": 100}] if best else []
+
+
+def genre_for(artist: str, title: str) -> List[str]:
+    """Şarkının türü: önce Apple Music Türkiye'den (Türkçe türleri ayırıyor), bulunamazsa Deezer'daki
+    albüm türünden; şarkıya göre çıkmazsa sanatçıya göre. Deezer Türkçe müziği ayırmadığı için orada
+    adlarda Türkçe harf varsa "Türkçe Pop" gibi yazılır."""
+    if not artist:
+        return []
+    turkish = bool(TURKISH_CHARS.search(artist + " " + title))
+    found = genres_from_tags(apple_genre(f"{artist} {title}".strip(), artist), turkish)
+    if found:
+        return found
     try:
         if title:
-            data = lastfm_slow("track.getTopTags", artist=artist, track=title)
-            found = genres_from_tags(as_list(data.get("toptags", {}).get("tag")))
+            track = dz_find_track(artist, title)
+            turkish = turkish or bool(TURKISH_CHARS.search(((track or {}).get("album") or {}).get("title", "")))
+            found = genres_from_tags(dz_album_genres(track), turkish)
             if found:
                 return found
         key = norm(artist)
         if key not in _genre_artist_cache:
-            data = lastfm_slow("artist.getTopTags", artist=artist)
-            _genre_artist_cache[key] = genres_from_tags(as_list(data.get("toptags", {}).get("tag")))
+            by_artist = genres_from_tags(apple_genre(artist, artist), turkish)
+            if by_artist:
+                _genre_artist_cache[key] = by_artist
+                return by_artist
+            top = dz_artist_top(artist, 1)
+            track = dz_find_track(top[0]["artist"], top[0]["title"]) if top else None
+            _genre_artist_cache[key] = genres_from_tags(dz_album_genres(track), turkish)
             if len(_genre_artist_cache) > 5000:
                 _genre_artist_cache.clear()
         return _genre_artist_cache[key]
@@ -2043,8 +2193,6 @@ def run_backfill() -> None:
 @app.post("/genres/backfill", dependencies=[Depends(auth)])
 def start_backfill():
     """Türü boş olan şarkılara tür yazar (türü olanlara dokunmaz), sonra Navidrome'u taratır."""
-    if not LASTFM_API_KEY:
-        raise HTTPException(503, "LASTFM_API_KEY ayarlanmamış")
     with backfill_lock:
         if backfill.get("running"):
             return backfill

@@ -16,7 +16,7 @@ import java.util.Locale
  * Navidrome kütüphanesine telefonun kendi müziklerini katar: Şarkılar, Sanatçılar, Türler, arama,
  * son eklenenler ve sana özel karışık telefon şarkılarını da gösterir.
  * Aynı şarkı (sanatçı + ad) sunucuda da varsa yalnızca sunucudaki görünür.
- * Beğeni, Navidrome listeleri ve Last.fm yalnızca sunucudaki şarkılar için çalışır.
+ * Beğeni, Navidrome listeleri ve dinleme geçmişi yalnızca sunucudaki şarkılar için çalışır.
  */
 class PhoneLibrary(private val ctx: Context, private val base: Library) : Library by base {
     private val collator get() = Collator.getInstance(Locale("tr"))

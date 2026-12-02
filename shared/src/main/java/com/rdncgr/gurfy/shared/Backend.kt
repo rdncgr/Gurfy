@@ -9,7 +9,7 @@ import org.json.JSONObject
 /**
  * Arayüzün veri kaynağı. Ekranlar yalnızca bunu bilir:
  *  - Gurfy Sync (:app): Navidrome + ev sunucusundaki Gurfy servisi
- *  - Gurfy (:gurfy): her şey telefonda (Room, MediaStore, NewPipe, Last.fm, Shazam)
+ *  - Gurfy (:gurfy): her şey telefonda (Room, MediaStore, NewPipe, Deezer, ListenBrainz, Shazam)
  * Her uygulama kendi Application sınıfında [Graph.backendFactory]'yi doldurur.
  */
 interface Backend {
@@ -86,7 +86,7 @@ interface Library {
     fun star(id: String, on: Boolean)
 
     /**
-     * submission=false: "şu an çalıyor" (Last.fm profilinde canlı görünür, sayılmaz).
+     * submission=false: "şu an çalıyor" (sayılmaz).
      * submission=true: dinlendi olarak sayılır; time = şarkının başladığı an (ms).
      */
     fun scrobble(id: String, submission: Boolean, time: Long)
@@ -135,11 +135,11 @@ interface Library {
         // Beğenilerde en çok geçen iki tür: o türlerden de şarkı katılır
         val favGenres = fav.mapNotNull { it.genre }.groupingBy { it }.eachCount()
             .entries.sortedByDescending { it.value }.take(2).map { it.key }
-        val lastfm = Graph.settings.serviceConfigured && Graph.settings.lastfmUser.isNotBlank()
-        // Son ayın en çokları (şarkı bazında): Last.fm varsa oradan, yoksa kütüphanenin sayılarından.
+        val history = Graph.settings.serviceConfigured && Graph.settings.listenbrainzUser.isNotBlank()
+        // Son ayın en çokları (şarkı bazında): ListenBrainz varsa oradan, yoksa kütüphanenin sayılarından.
         // Çok dinlenenler daha olası: listenin ilk yarısı iki kez şansa girer.
         val top = safe {
-            val list = if (lastfm) LastFmApi.topLibrary("1month", 50) else songList("frequent", 50)
+            val list = if (history) HistoryApi.topLibrary("1month", 50) else songList("frequent", 50)
             (list.take(list.size / 2) + list).distinctBy { it.id }.shuffled().take(size / 4)
         }
         val pools = listOf(
@@ -148,7 +148,7 @@ interface Library {
             safe { favGenres.flatMap { g -> songsByGenre(g, 150).shuffled().take(size / 8) } },
             safe { songList("recent", 40).shuffled().take(size / 6) },
             // Unuttukların: eskiden sevip son 3 aydır dinlenmeyenler (az miktarda)
-            if (lastfm) safe { LastFmApi.forgotten().shuffled().take(size / 10) } else emptyList(),
+            if (history) safe { HistoryApi.forgotten().shuffled().take(size / 10) } else emptyList(),
             safe { songsFromAlbums("newest", 4, 2) },
             safe { randomSongs(size / 3) },
         ).map { it.shuffled().toMutableList() }
@@ -165,11 +165,11 @@ interface Library {
 interface MusicService {
     fun health(): JSONObject
 
-    /** Last.fm dinleme geçmişi uç noktaları: "stats?…", "recommend?…", "top-library?…", "forgotten?…", "user?…". */
-    fun lastfm(path: String): JSONObject
+    /** ListenBrainz dinleme geçmişi uç noktaları: "stats?…", "recommend?…", "top-library?…", "forgotten?…". */
+    fun history(path: String): JSONObject
     fun listenbrainzUser(user: String): JSONObject
 
-    /** Türü boş şarkılara Last.fm'den tür yazdırmayı başlatır / durumunu verir. */
+    /** Türü boş şarkılara tür yazdırmayı başlatır / durumunu verir (Apple Music, Deezer). */
     fun startGenreBackfill(): JSONObject
     fun genreBackfillStatus(): JSONObject
 
@@ -207,7 +207,7 @@ interface MusicService {
     /** Telefonda kaydedilen sesten (16 kHz, tek kanal) şarkıyı bulur: şarkı bulma topu. */
     fun recognizeAudio(pcm: ShortArray, source: String): Recognition
 
-    /** "tr" = Türkiye, "world" = dünya en çok dinlenenler (Last.fm). */
+    /** "tr" = Türkiye (Apple Music), "world" = dünya (Deezer) en çok dinlenenler. */
     fun charts(scope: String): List<Suggestion>
 
     /** Bağlantıya bakıp doğru kaynaktan listeyi getirir. */

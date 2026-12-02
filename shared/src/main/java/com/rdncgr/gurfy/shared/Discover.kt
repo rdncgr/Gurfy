@@ -269,7 +269,7 @@ private fun Spinner() {
     Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
 }
 
-/** "Ne dinleniyor?": Last.fm'e göre Türkiye'de / dünyada en çok dinlenen şarkılar. */
+/** "Ne dinleniyor?": Türkiye'de (Apple Music) / dünyada (Deezer) en çok dinlenen şarkılar. */
 @Composable
 private fun ChartsTab() {
     var chartScope by rememberSaveable { mutableStateOf("tr") }
@@ -286,7 +286,7 @@ private fun ChartsTab() {
                 FilterChip(selected = chartScope == "tr", onClick = { chartScope = "tr" }, label = { Text("Türkiye") })
                 FilterChip(selected = chartScope == "world", onClick = { chartScope = "world" }, label = { Text("Dünya") })
                 Spacer(Modifier.weight(1f))
-                Text("Last.fm · ilk 30", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(if (chartScope == "tr") "Apple Music · ilk 30" else "Deezer · ilk 30", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         when (val c = chart) {
@@ -526,6 +526,40 @@ fun NowPlayingScreen(nav: Nav) {
     var editGenre by remember { mutableStateOf(false) }
     if (editGenre) GenreEditDialog(song) { editGenre = false }
 
+    val liked = Favorites.isStarred(song)
+    val live = LiveMeta.title?.takeIf { radio && !it.equals(song.title, ignoreCase = true) }
+    // Şarkı ve şarkıcı adı tam genişlikte; şarkıya ait işlemler alttaki sabit panelde (uzun adlar ya da büyük
+    // yazı simgeleri itip gizlemesin). Sağ el düzeninde adlar sola, simgeler sağa yaslı; sol el düzeninde tersi.
+    val left = Graph.settings.leftHandState.value
+    val align = if (left) TextAlign.Right else TextAlign.Left
+    val icons: @Composable () -> Unit = {
+        if (radio) {
+            RadioFavoriteButton(song)
+            IconButton(onClick = { nav.tab(Screen.Library); LibraryTab.selected = 4 }) {
+                Icon(Icons.Filled.Radio, contentDescription = "Kütüphane > Radyo")
+            }
+        }
+        if (!radio) {
+            IconButton(onClick = { nav.push(Screen.Similar(song.artist, song.title)) }) {
+                Icon(Icons.Filled.TravelExplore, contentDescription = "Benzerlerini bul")
+            }
+            if (!song.isLocal && Graph.backend.hasRemoteLibrary) IconButton(enabled = !saved, onClick = { Graph.saveOffline(song) }) {
+                Icon(
+                    if (saved) Icons.Filled.DownloadDone else Icons.Filled.Download,
+                    contentDescription = if (saved) "Telefonda" else "Telefona indir",
+                    tint = if (saved) MaterialTheme.colorScheme.secondary else LocalContentColor.current,
+                )
+            }
+            if (!song.isLocal) IconButton(onClick = { Favorites.toggle(song) }) {
+                Icon(
+                    if (liked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                    contentDescription = if (liked) "Beğeniyi kaldır" else "Beğen",
+                    tint = if (liked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+
     // Üst kısım kayar; oynatma paneli ekranın altında sabit kalır (uzun isimler onu aşağı itmez)
     Column(Modifier.fillMaxSize()) {
         Header("Şimdi çalıyor", nav) {
@@ -603,44 +637,11 @@ fun NowPlayingScreen(nav: Nav) {
                 .clip(RoundedCornerShape(16.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant),
         )
-        val liked = Favorites.isStarred(song)
-        val live = LiveMeta.title?.takeIf { radio && !it.equals(song.title, ignoreCase = true) }
-        // Başlık solda, şarkıya ait işlemler sağda simge olarak; sol el düzeninde tersi (simgeler ters sırayla)
-        val left = Graph.settings.leftHandState.value
-        val align = if (left) TextAlign.Right else TextAlign.Left
-        Row(
-            Modifier.fillMaxWidth().padding(start = if (left) 16.dp else 28.dp, end = if (left) 28.dp else 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 28.dp),
+            horizontalAlignment = if (left) Alignment.End else Alignment.Start,
         ) {
-            val icons: @Composable () -> Unit = {
-                if (radio) {
-                    RadioFavoriteButton(song)
-                    IconButton(onClick = { nav.tab(Screen.Library); LibraryTab.selected = 4 }) {
-                        Icon(Icons.Filled.Radio, contentDescription = "Kütüphane > Radyo")
-                    }
-                }
-                if (!radio) {
-                    IconButton(onClick = { nav.push(Screen.Similar(song.artist, song.title)) }) {
-                        Icon(Icons.Filled.TravelExplore, contentDescription = "Benzerlerini bul")
-                    }
-                    if (!song.isLocal && Graph.backend.hasRemoteLibrary) IconButton(enabled = !saved, onClick = { Graph.saveOffline(song) }) {
-                        Icon(
-                            if (saved) Icons.Filled.DownloadDone else Icons.Filled.Download,
-                            contentDescription = if (saved) "Telefonda" else "Telefona indir",
-                            tint = if (saved) MaterialTheme.colorScheme.secondary else LocalContentColor.current,
-                        )
-                    }
-                    if (!song.isLocal) IconButton(onClick = { Favorites.toggle(song) }) {
-                        Icon(
-                            if (liked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                            contentDescription = if (liked) "Beğeniyi kaldır" else "Beğen",
-                            tint = if (liked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-            val texts: @Composable RowScope.() -> Unit = {
-            Column(Modifier.weight(1f), horizontalAlignment = if (left) Alignment.End else Alignment.Start) {
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = if (left) Alignment.End else Alignment.Start) {
                 Text(
                     song.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
                     maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = align,
@@ -664,8 +665,6 @@ fun NowPlayingScreen(nav: Nav) {
                     )
                 }
             }
-            }
-            if (left) { MirrorRow(reverse = true, content = icons); texts() } else { texts(); MirrorRow(reverse = false, content = icons) }
         }
 
         if (radio) SongIdPanel(song)
@@ -677,6 +676,14 @@ fun NowPlayingScreen(nav: Nav) {
             Modifier.fillMaxWidth().padding(bottom = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+        // Şarkıya ait işlemler başparmak tarafına yaslı (sağ elde sağa, sol elde sola); IconButton'ın iç boşluğu
+        // kadar kenara kayar ki simge ekran kenarındaki boşlukla hizalı dursun
+        Box(
+            Modifier.fillMaxWidth().padding(horizontal = 28.dp),
+            contentAlignment = if (left) Alignment.CenterStart else Alignment.CenterEnd,
+        ) {
+            Box(Modifier.offset(x = if (left) (-12).dp else 12.dp)) { MirrorRow(reverse = left, content = icons) }
+        }
         if (radio) {
             Text(
                 "● Canlı yayın", color = MaterialTheme.colorScheme.primary,

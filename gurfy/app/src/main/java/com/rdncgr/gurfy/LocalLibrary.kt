@@ -177,15 +177,15 @@ class LocalLibrary(private val ctx: Context, private val db: GurfyDb) : Library 
         cache = null
     }
 
-    /** Dinleme sayısı telefonda tutulur; Last.fm oturumu varsa oraya da gönderilir. */
+    /** Dinleme sayısı telefonda tutulur; ListenBrainz anahtarı girilmişse oraya da gönderilir. */
     override fun scrobble(id: String, submission: Boolean, time: Long) {
         val r = db.songs().get(id) ?: return
         if (submission) {
             db.songs().played(id, time) // aynı dinleme iki kez sayılmaz (yeniden denemede)
             cache = null
-            Lfm.scrobble(r.artist, r.title, r.album.ifBlank { null }, time)
+            Catalog.submitListen(r.artist, r.title, r.album.ifBlank { null }, time, playingNow = false)
         } else {
-            Lfm.nowPlaying(r.artist, r.title, r.album.ifBlank { null }, r.duration)
+            Catalog.submitListen(r.artist, r.title, r.album.ifBlank { null }, time, playingNow = true)
         }
     }
 

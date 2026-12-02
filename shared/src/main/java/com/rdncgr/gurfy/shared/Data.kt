@@ -130,12 +130,7 @@ class Settings(ctx: Context) {
         get() = prefs.getString("serviceKey", "") ?: ""
         set(v) = prefs.edit().putString("serviceKey", v.trim()).apply()
 
-    /** Navidrome'un scrobble ettiği Last.fm hesabının kullanıcı adı (geçmişi okumak için). */
-    var lastfmUser: String
-        get() = prefs.getString("lastfmUser", "") ?: ""
-        set(v) = prefs.edit().putString("lastfmUser", v.trim()).apply()
-
-    /** ListenBrainz kullanıcı adı: haftalık keşif listesi Sana özel önerilere karışır. */
+    /** ListenBrainz kullanıcı adı: dinleme geçmişi (istatistikler, Sana özel, unuttukların) buradan okunur. */
     var listenbrainzUser: String
         get() = prefs.getString("listenbrainzUser", "") ?: ""
         set(v) = prefs.edit().putString("listenbrainzUser", v.trim()).apply()

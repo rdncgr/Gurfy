@@ -709,7 +709,7 @@ class PlayerController(private val ctx: Context) {
 }
 
 /**
- * Navidrome'a (oradan Last.fm'e) dinleme bildirimi. Last.fm kuralı:
+ * Navidrome'a (oradan ListenBrainz'e) dinleme bildirimi. ListenBrainz kuralı:
  *  - şarkı başlayınca "şu an çalıyor" gider (sayılmaz),
  *  - şarkının yarısı ya da 4 dakikası (hangisi önce) gerçekten dinlenince "dinlendi" gider,
  *  - 30 saniyeden kısa şarkılar sayılmaz; atlanan şarkılar sayılmaz; radyo sayılmaz.

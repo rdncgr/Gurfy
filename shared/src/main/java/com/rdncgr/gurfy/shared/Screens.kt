@@ -669,7 +669,7 @@ fun SearchContent(nav: Nav) {
             }
         } else {
             val result by load("search", submitted) { Graph.subsonic.search(submitted) }
-            // Kütüphanede olmayan, sunucuya indirilebilecek şarkılar (Gurfy servisi / Last.fm)
+            // Kütüphanede olmayan, sunucuya indirilebilecek şarkılar (Gurfy servisi / Deezer)
             val online by load("search-online", submitted) {
                 if (Graph.settings.serviceConfigured) Graph.service.search(submitted).filter { !it.inLibrary } else emptyList()
             }

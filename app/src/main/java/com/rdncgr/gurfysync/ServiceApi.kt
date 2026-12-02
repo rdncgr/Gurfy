@@ -56,13 +56,13 @@ class ServiceApi(private val s: Settings) : MusicService {
 
     override fun health(): JSONObject = get("/health")
 
-    /** Last.fm dinleme geçmişi uç noktaları (/lastfm/...). */
-    override fun lastfm(path: String): JSONObject = get("/lastfm/$path")
+    /** ListenBrainz dinleme geçmişi uç noktaları (/history/...). */
+    override fun history(path: String): JSONObject = get("/history/$path")
 
     override fun listenbrainzUser(user: String): JSONObject =
         get("/listenbrainz/user?user=" + java.net.URLEncoder.encode(user, "UTF-8"))
 
-    /** Türü boş şarkılara Last.fm'den tür yazdırmayı başlatır / durumunu verir. */
+    /** Türü boş şarkılara tür yazdırmayı başlatır / durumunu verir (Apple Music, Deezer). */
     override fun startGenreBackfill(): JSONObject = post("/genres/backfill", JSONObject())
     override fun genreBackfillStatus(): JSONObject = get("/genres/backfill")
 
@@ -147,7 +147,7 @@ class ServiceApi(private val s: Settings) : MusicService {
         return Recognition(s, o.optString("source"), o.strOrNull("cover"), station, null)
     }
 
-    /** "tr" = Türkiye, "world" = dünya en çok dinlenenler (Last.fm). */
+    /** "tr" = Türkiye (Apple Music), "world" = dünya (Deezer) en çok dinlenenler. */
     override fun charts(scope: String): List<Suggestion> = suggestions(get("/charts?scope=$scope"))
 
     override fun youtube(url: String): ImportedList {

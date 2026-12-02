@@ -55,12 +55,15 @@ radyoda duyduğun şarkıyı tanır ve tek dokunuşla arşivine ekler.
 - Spotify ve YouTube listelerini bağlantısıyla içeri aktarma; eksik şarkılar arşive iner
 - İndirmelerin durumunu takip etme, hatalıları tekrar deneme
 
-### 📊 Last.fm ve ListenBrainz
-- Dinlediğin şarkılar Last.fm hesabına işlenir (internet yokken de kaydedilir, sonra gönderilir)
-- Dinleme geçmişine göre öneriler, "Unuttukların" listesi ve dinleme istatistiklerin
-- Benzer sanatçılar Last.fm ve [ListenBrainz](https://listenbrainz.org)'den birlikte bulunur; ikisinin de
-  önerdiği sanatçılar öne çıkar, Last.fm'in bilmediği sanatçılarda ListenBrainz boşluğu doldurur
-- ListenBrainz kullanıcı adını yazarsan haftalık keşif listen de Sana özel önerilere karışır
+### 📊 ListenBrainz, Deezer ve Apple Music
+- Dinleme geçmişin [ListenBrainz](https://listenbrainz.org)'den okunur (Navidrome dinlemeleri oraya gönderir):
+  geçmişe göre öneriler, "Unuttukların" listesi, dinleme istatistiklerin ve haftalık keşif listen
+- Arama, benzer sanatçılar ve sevilen şarkılar Deezer'dan; benzer sanatçılarda ListenBrainz de katılır,
+  ikisinin de önerdiği sanatçılar öne çıkar
+- Popüler listeler: Türkiye Apple Music'ten, dünya Deezer'dan; türler Apple Music Türkiye'den
+  ("Türkçe Pop", "Arabesk", "Türk Halk Müziği"…)
+- Hiçbiri anahtar istemez. Last.fm 1 Aralık 2026'dan beri okumada ücretli üyelik istediği için kullanılmıyor;
+  eski Last.fm geçmişini ListenBrainz'e [aktarabilirsin](https://listenbrainz.org/settings/import/)
 
 ## Nasıl çalışır?
 
@@ -72,14 +75,13 @@ Gurfy Sync iki parçadan oluşur:
 | **Gurfy servisi** | Ev sunucun (Navidrome'un yanında) | Şarkı bulur ve indirir, etiketler, türünü yazar, radyodaki şarkıyı tanır |
 
 Yalnızca dinlemek için Navidrome yeterli. İndirme, benzer şarkılar, radyoda şarkı tanıma ve
-Last.fm önerileri için Gurfy servisi gerekir.
+geçmişe göre öneriler için Gurfy servisi gerekir.
 
 ## Gerekenler
 
 - Android 8.0 veya üstü bir telefon
 - Kurulu ve çalışan bir [Navidrome](https://www.navidrome.org/) sunucusu
 - Gurfy servisi için Docker çalıştırabilen bir sunucu (ZimaOS, CasaOS, Unraid, düz Docker…)
-- Ücretsiz bir [Last.fm API anahtarı](https://www.last.fm/api/account/create)
   (benzer şarkılar ve türler için)
 
 ## Kurulum
@@ -94,13 +96,13 @@ ayarların ve indirdiklerin silinmez.
    [`server/app.py`](server/app.py) dosyasını içine koy. Eskiden `nota-servis` adıyla kurduysan YAML'ın
    başındaki taşıma adımlarına bak.
 2. [`server/zimaos-app.yaml`](server/zimaos-app.yaml) dosyasındaki **DEĞİŞTİR** yazan satırları doldur:
-   servis parolası (`API_KEY`, kendin belirlersin), Last.fm anahtarı, Navidrome kullanıcı adı ve parolası, müzik klasörü.
+   servis parolası (`API_KEY`, kendin belirlersin), Navidrome kullanıcı adı ve parolası, müzik klasörü.
    Müzik klasörü Navidrome'unkiyle **aynı** olmalı.
 3. ZimaOS'ta **Özelleştirilmiş Uygulama Yükle > İçe aktar** ile YAML'ı yapıştır.
    Başka bir sistemde `docker compose up -d` yeterli.
 4. İlk açılış 1-2 dakika sürer. Sonra ZimaOS'ta Gurfy Servis simgesine tıkla ya da tarayıcıda
    `http://SUNUCU-ADRESİ:8099` adresini aç. "Gurfy servisi çalışıyor" sayfası açılır: uygulamaya yazacağın
-   adresi ve servisin durumunu (Navidrome, Last.fm, YouTube, şarkı tanıma) yeşil / kırmızı olarak gösterir.
+   adresi ve servisin durumunu (Navidrome, Deezer, YouTube, şarkı tanıma) yeşil / kırmızı olarak gösterir.
 
 ### 3. Uygulamayı bağla
 Uygulamada **Ayarlar > Bağlantılar**:
@@ -108,7 +110,8 @@ Uygulamada **Ayarlar > Bağlantılar**:
 - **Kullanıcı adı / parola:** Navidrome hesabın
 - **Gurfy servis adresi:** `http://SUNUCU-ADRESİ:8099`
 - **Servis parolası:** YAML'da `API_KEY` olarak belirlediğin parola
-- **Last.fm kullanıcı adı:** isteğe bağlı, öneriler ve istatistikler için
+- **ListenBrainz kullanıcı adı:** isteğe bağlı, öneriler ve istatistikler için (Navidrome'da da
+  Kişisel ayarlar > ListenBrainz'e anahtarını gir ki dinlemeler oraya gitsin)
 
 Bağlantıların durumu aynı ekranda yeşil / kırmızı olarak görünür.
 
@@ -126,7 +129,7 @@ Servis şarkıyı YouTube'dan en iyi kalitede indirir; kapak, albüm ve tür bil
 YouTube'un engeline takılmamak için indirmeler sırayla ve aralarında 20–30 saniye beklenerek yapılır.
 
 **Eski şarkılarımın türü boş, ne yapabilirim?**
-Kütüphane > Türler > **Otomatik tür ekle** düğmesi türü boş şarkılara Last.fm'den tür yazar.
+Kütüphane > Türler > **Otomatik tür ekle** düğmesi türü boş şarkılara Apple Music ve Deezer'dan tür yazar.
 Türü dolu olanlara dokunmaz. Tek bir şarkının türünü eklemek ya da değiştirmek için şarkının ⋮ menüsündeki **Türü düzenle**'yi kullan.
 
 **Telefondan sildiğim şarkı tekrar iniyor mu?**

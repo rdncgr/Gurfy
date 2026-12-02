@@ -44,7 +44,7 @@ class SyncBackend(ctx: Context, private val settings: Settings) : Backend {
 
 // --------------------------------------------------------- ayarlar: bağlantılar
 
-/** Navidrome, Gurfy servisi, Last.fm ve servis içi bağlantıları tek seferde sınar. */
+/** Navidrome, Gurfy servisi, Deezer ve servis içi bağlantıları tek seferde sınar. */
 internal fun checkAll(): List<Status> {
     val out = mutableListOf<Status>()
     if (NetworkRoute.homeHost.isNotBlank()) {
@@ -59,7 +59,7 @@ internal fun checkAll(): List<Status> {
     }
     if (!Graph.settings.serviceConfigured) {
         out += Status("Gurfy servisi", null, "Adres girilmemiş")
-        out += Status("Last.fm", null, "Servis olmadan kontrol edilemez")
+        out += Status("Deezer", null, "Servis olmadan kontrol edilemez")
         return out
     }
     try {
@@ -83,19 +83,11 @@ internal fun checkAll(): List<Status> {
             )
         }
         out += Status(
-            "Last.fm", h.optBoolean("lastfm"),
-            if (h.optBoolean("lastfm")) "Anahtar tanımlı; benzer şarkı önerileri açık"
-            else "Anahtar yok: sunucudaki YAML'da LASTFM_API_KEY tanımlayın",
+            "Deezer", h.optBoolean("deezer"),
+            if (h.optBoolean("deezer")) "Arama, benzer şarkılar, türler ve öneriler açık"
+            else h.optString("deezer_error").takeIf { it.isNotBlank() && it != "null" }
+                ?: "Servis Deezer'a ulaşamıyor (servis eski sürümse app.py'yi güncelleyin)",
         )
-        val lfmUser = Graph.settings.lastfmUser
-        if (lfmUser.isNotBlank()) {
-            out += try {
-                val u = Graph.service.lastfm("user?user=" + java.net.URLEncoder.encode(lfmUser, "UTF-8"))
-                Status("Last.fm hesabı", true, "${u.optString("name")} · ${u.optInt("playcount")} dinleme")
-            } catch (e: Exception) {
-                Status("Last.fm hesabı", false, errorText(e, "Kullanıcı bulunamadı"))
-            }
-        }
         val lbUser = Graph.settings.listenbrainzUser
         if (lbUser.isNotBlank()) {
             out += try {
@@ -138,7 +130,6 @@ internal fun SyncConnectionSettings() {
     var serviceUrl by remember(SettingsBackup.restored) { mutableStateOf(s.serviceUrl) }
     var homeHost by remember(SettingsBackup.restored) { mutableStateOf(NetworkRoute.homeHost) }
     var serviceKey by remember(SettingsBackup.restored) { mutableStateOf(s.serviceKey) }
-    var lastfmUser by remember(SettingsBackup.restored) { mutableStateOf(s.lastfmUser) }
     var lbUser by remember(SettingsBackup.restored) { mutableStateOf(s.listenbrainzUser) }
     var statuses by remember { mutableStateOf<List<Status>?>(null) }
     var checking by remember { mutableStateOf(false) }
@@ -151,7 +142,6 @@ internal fun SyncConnectionSettings() {
         s.serviceUrl = serviceUrl
         NetworkRoute.homeHost = homeHost
         s.serviceKey = serviceKey
-        s.lastfmUser = lastfmUser
         s.listenbrainzUser = lbUser
         Graph.version++
         SettingsBackup.tryRestore() // yeni kurulumda servis parolası girilince yedek gelir
@@ -225,19 +215,10 @@ internal fun SyncConnectionSettings() {
 
         SettingsCard {
         InfoTitle(
-            "Last.fm",
-            "Navidrome'un dinlemeleri gönderdiği hesap. Geçmişin okunur (istatistikler, öneriler, unuttukların); parola gerekmez.",
-        )
-        OutlinedTextField(
-            lastfmUser, { lastfmUser = it }, singleLine = true, modifier = field,
-            label = { Text("Last.fm kullanıcı adı") }, placeholder = { Text("Navidrome'un scrobble ettiği hesap") },
-        )
-        }
-
-        SettingsCard {
-        InfoTitle(
-            "ListenBrainz (isteğe bağlı)",
-            "Haftalık keşif listen Sana özel önerilere karışır. Navidrome'a girdiğin anahtar gerekmez; kullanıcı adı yeterli.",
+            "ListenBrainz",
+            "Navidrome'un dinlemeleri gönderdiği hesap. Geçmişin okunur (istatistikler, Sana özel, unuttukların); " +
+                "haftalık keşif listen de önerilere karışır. Kullanıcı adı yeterli. Navidrome'da: Kişisel ayarlar > " +
+                "ListenBrainz > anahtarı gir. Eski Last.fm geçmişini listenbrainz.org > Settings > Import'tan aktarabilirsin.",
         )
         OutlinedTextField(
             lbUser, { lbUser = it }, singleLine = true, modifier = field,

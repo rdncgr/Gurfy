@@ -135,8 +135,8 @@ object Downloads {
         val raw = bytes!!
 
         status(job, "downloading", "Etiketleniyor…")
-        val album = job.album ?: Lfm.albumOf(job.artist, job.title)
-        val genres = Lfm.genreFor(job.artist, job.title)
+        val album = job.album ?: Catalog.albumOf(job.artist, job.title)
+        val genres = Catalog.genreFor(job.artist, job.title)
         val cover = audio.thumb?.let { fetchSmall(it) }
         val isM4a = audio.stream.format == MediaFormat.M4A
         val data = if (isM4a) {

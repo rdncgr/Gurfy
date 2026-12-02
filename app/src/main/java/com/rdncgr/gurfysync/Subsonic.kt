@@ -265,7 +265,7 @@ class Subsonic(private val s: Settings, private val cacheDir: File) : Library {
     override fun star(id: String, on: Boolean) { call(if (on) "star" else "unstar", "id" to id) }
 
     /**
-     * submission=false: "şu an çalıyor" (Last.fm profilinde canlı görünür, sayılmaz).
+     * submission=false: "şu an çalıyor" (sayılmaz).
      * submission=true: dinlendi olarak sayılır; time = şarkının başladığı an (ms).
      */
     override fun scrobble(id: String, submission: Boolean, time: Long) {

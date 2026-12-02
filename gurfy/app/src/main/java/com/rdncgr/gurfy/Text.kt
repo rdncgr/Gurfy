@@ -52,44 +52,47 @@ fun splitYoutubeTitle(title: String?, channel: String?): Pair<String, String> {
 }
 
 // ------------------------------------------------------------------------ türler
-// Tür Last.fm etiketlerinden çıkarılır (önce şarkının, yoksa sanatçının), Türkçe ve tutarlı isimlere çevrilir.
+// Tür Apple Music / Deezer türlerinden çıkarılır (önce şarkının, yoksa sanatçının), Türkçe ve tutarlı isimlere çevrilir.
 // Sıra önemli: "metal" "rock"tan, "pop" en son denenir.
 
 private val GENRE_RULES = listOf(
     "arabesk|arabesque" to "Arabesk",
     "fantezi" to "Fantezi",
-    """t[üu]rk[üu]\b|halk m|turkish folk|anatolian folk|bozlak|zeybek""" to "Türk Halk Müziği",
+    """t[üu]rk[üu]\b|\bhalk\b|turkish folk|anatolian folk|bozlak|zeybek""" to "Türk Halk Müziği",
     """sanat m|turkish classical|ottoman|\btsm\b""" to "Türk Sanat Müziği",
     "anatolian rock|anadolu rock" to "Anadolu Rock",
     """\brap\b|hip.?hop|\btrap\b|drill""" to "Rap",
     "metal" to "Metal",
     "punk" to "Punk",
     "rock|grunge" to "Rock",
-    """electro|\bedm\b|techno|house|trance|dubstep|synth|drum and bass|dnb""" to "Elektronik",
-    "dance|disco" to "Dans",
-    "jazz|swing" to "Caz",
-    "classical|orchestral|baroque|opera" to "Klasik",
+    """electro|elektronik|\bedm\b|techno|house|trance|dubstep|synth|drum and bass|dnb""" to "Elektronik",
+    """dance|\bdans\b|disco""" to "Dans",
+    """jazz|\bcaz\b|swing""" to "Caz",
+    "classical|klasik|orchestral|baroque|opera" to "Klasik",
     """r&b|\brnb\b|soul|funk""" to "R&B / Soul",
     "latin|reggaeton|salsa|bachata" to "Latin",
     """reggae|ska\b""" to "Reggae",
-    """soundtrack|\bost\b|film|score""" to "Film Müziği",
+    """soundtrack|\bost\b|film|score|müzikal""" to "Film Müziği",
     "blues" to "Blues",
     "country" to "Country",
     "indie" to "Indie",
-    "alternative" to "Alternatif",
+    "alternative|alternatif" to "Alternatif",
     "chill|lounge|ambient|lo.?fi|downtempo" to "Chill",
-    "folk|singer.?songwriter" to "Folk",
-    "acoustic" to "Akustik",
+    "folk|singer.?songwriter|söz yazar" to "Folk",
+    "acoustic|akustik" to "Akustik",
     "pop" to "Pop",
 ).map { (rx, g) -> Regex(rx, RegexOption.IGNORE_CASE) to g }
 
 private val TURKISH_TAG = Regex("turk|türk|turkce|türkçe|turkey|türkiye|anatolia", RegexOption.IGNORE_CASE)
 private val TURKISH_PREFIX = mapOf("Pop" to "Türkçe Pop", "Rock" to "Türkçe Rock", "Rap" to "Türkçe Rap", "Folk" to "Türk Halk Müziği")
 
-/** Last.fm etiketleri (ad, kullanım sayısı) → en çok 2 Türkçe tür. */
-fun genresFromTags(tags: List<Pair<String, Int>>): List<String> {
+/** Tür adı bilinen bir türe eşleniyor mu ("Dünya" gibi genel adlar eşlenmez). */
+fun isKnownGenre(name: String): Boolean = GENRE_RULES.any { it.first.containsMatchIn(name) }
+
+/** Tür etiketleri (ad, ağırlık) → en çok 2 Türkçe tür. turkish: adlarda Türkçe harf var ("Pop" → "Türkçe Pop"). */
+fun genresFromTags(tags: List<Pair<String, Int>>, turkishHint: Boolean = false): List<String> {
     val ok = tags.filter { it.second >= 10 && it.first.isNotBlank() }
-    val turkish = ok.take(8).any { TURKISH_TAG.containsMatchIn(it.first) }
+    val turkish = turkishHint || ok.take(8).any { TURKISH_TAG.containsMatchIn(it.first) }
     val out = mutableListOf<String>()
     for ((tag, _) in ok.take(12)) {
         val name = tag.lowercase(Locale.ROOT)

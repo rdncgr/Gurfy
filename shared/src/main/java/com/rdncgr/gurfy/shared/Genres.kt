@@ -29,7 +29,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 // Türler: Navidrome dosyalardaki tür etiketini okur. Türü olmayan şarkılara Gurfy servisi
-// Last.fm etiketlerinden tür yazabilir ("Tür ekle").
+// Apple Music / Deezer türlerinden tür yazabilir ("Tür ekle").
 
 private val tilePalette = listOf(
     Color(0xFF8C5A2B), Color(0xFF2F6B5E), Color(0xFF5B4B8A), Color(0xFF8A3B4F),
@@ -165,7 +165,7 @@ private fun BackfillCard(onFinished: () -> Unit) {
                     modifier = Modifier.padding(top = 8.dp),
                 )
                 else -> Text(
-                    "Türü boş olan şarkılara Last.fm'den tür yazılır; türü olanlara dokunulmaz. " +
+                    "Türü boş olan şarkılara Apple Music ve Deezer'dan tür yazılır; türü olanlara dokunulmaz. " +
                         "Bitince Navidrome yeniden taranır. Yeni indirilen şarkılara tür kendiliğinden eklenir.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 8.dp),

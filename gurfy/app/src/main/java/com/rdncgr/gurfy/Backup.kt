@@ -55,11 +55,11 @@ object Backup {
     private const val VERSION = 1
 
     /**
-     * Yedeklenen ayarlar. Last.fm gizli anahtarı ve oturumu dosyaya yazılmaz (paylaşılan klasörde
-     * duruyor): geri yüklemeden sonra bir kez "Last.fm'e bağlan" denir.
+     * Yedeklenen ayarlar. ListenBrainz anahtarı dosyaya yazılmaz (paylaşılan klasörde duruyor):
+     * geri yüklemeden sonra bir kez yeniden girilir.
      */
     private val keys = setOf(
-        "lastfmUser", "listenbrainzUser", "lfmApiKey", "crossfadeSec", "playMode", "leftHand", "downloadWifiOnly", "repeatMode", "radioShuffle", "radioPool", "lastRadio",
+        "listenbrainzUser", "crossfadeSec", "playMode", "leftHand", "downloadWifiOnly", "repeatMode", "radioShuffle", "radioPool", "lastRadio",
         "homeOrder", "homeHidden", "searchHistory", "heard", "skips",
     )
 
@@ -317,7 +317,7 @@ fun BackupSettings() {
     InfoTitle(
         "Yedek",
         "Beğeniler, dinleme sayıları, türler, çalma listeleri, radyoların ve ayarlar ${Backup.FOLDER}${Backup.FILE} " +
-            "dosyasına kendiliğinden yazılır. Uygulama silinse de kalır. Last.fm gizli anahtarı yedeğe yazılmaz.",
+            "dosyasına kendiliğinden yazılır. Uygulama silinse de kalır. ListenBrainz anahtarı yedeğe yazılmaz.",
     )
     Text(
         Backup.status.ifBlank { Backup.describe() }, style = MaterialTheme.typography.bodySmall,
