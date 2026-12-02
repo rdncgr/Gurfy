@@ -3,10 +3,6 @@
 # ÖNCE: app.py dosyasını ZimaOS "Dosyalar" uygulamasıyla şu klasöre yükleyin:
 #   /DATA/AppData/gurfy-servis/app.py
 #
-# Eskiden "nota-servis" adıyla kurduysanız: eski uygulamayı ZimaOS'ta durdurup kaldırın,
-# /DATA/AppData/nota-servis klasörünün adını gurfy-servis yapın (indirme kuyruğu, ayar yedeği ve
-# önbellekler içindedir), yeni app.py'yi içine koyun ve bu YAML'ı içe aktarın.
-#
 # SONRA aşağıda "DEĞİŞTİR" yazan satırları kendinize göre düzenleyin.
 name: gurfy-servis
 services:

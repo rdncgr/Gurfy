@@ -92,9 +92,9 @@ Telefon "bilinmeyen kaynak" izni isterse ver. Yeni sürümler eskisinin üzerine
 ayarların ve indirdiklerin silinmez.
 
 ### 2. Gurfy servisini kur (isteğe bağlı ama önerilir)
-1. Sunucuda `gurfy-servis` adında bir klasör aç (ZimaOS'ta `/DATA/AppData/gurfy-servis`) ve
-   [`server/app.py`](server/app.py) dosyasını içine koy. Eskiden `nota-servis` adıyla kurduysan YAML'ın
-   başındaki taşıma adımlarına bak.
+1. [`server/app.py`](server/app.py) dosyasını indir (sayfada sağ üstteki indirme düğmesi). ZimaOS'ta
+   **Dosyalar** uygulamasıyla `/DATA/AppData` altında `gurfy-servis` adında bir klasör aç ve `app.py`'yi
+   içine yükle. Sonuç: `/DATA/AppData/gurfy-servis/app.py`.
 2. [`server/zimaos-app.yaml`](server/zimaos-app.yaml) dosyasındaki **DEĞİŞTİR** yazan satırları doldur:
    servis parolası (`API_KEY`, kendin belirlersin), Navidrome kullanıcı adı ve parolası, müzik klasörü.
    Müzik klasörü Navidrome'unkiyle **aynı** olmalı.
@@ -103,6 +103,9 @@ ayarların ve indirdiklerin silinmez.
 4. İlk açılış 1-2 dakika sürer. Sonra ZimaOS'ta Gurfy Servis simgesine tıkla ya da tarayıcıda
    `http://SUNUCU-ADRESİ:8099` adresini aç. "Gurfy servisi çalışıyor" sayfası açılır: uygulamaya yazacağın
    adresi ve servisin durumunu (Navidrome, Deezer, YouTube, şarkı tanıma) yeşil / kırmızı olarak gösterir.
+
+**Servisi güncellemek:** yeni `app.py`'yi indirip `/DATA/AppData/gurfy-servis/app.py`'nin üzerine yaz,
+sonra ZimaOS'ta Gurfy Servis'i yeniden başlat. Ayarların ve indirme kuyruğun aynı klasörde durur, silinmez.
 
 ### 3. Uygulamayı bağla
 Uygulamada **Ayarlar > Bağlantılar**:
