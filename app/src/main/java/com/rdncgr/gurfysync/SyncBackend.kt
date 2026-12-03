@@ -7,6 +7,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.rdncgr.gurfy.shared.*
@@ -33,10 +35,7 @@ class SyncBackend(ctx: Context, private val settings: Settings) : Backend {
     override val accent: Color = Color(0xFFF2B84B)
     override val releaseTag = "gurfy-sync-v"
 
-    override fun start(ctx: Context) {
-        NetworkRoute.start(ctx)
-        SettingsBackup.start(settings.prefs)
-    }
+    override fun start(ctx: Context) = SettingsBackup.start(settings.prefs)
 
     @Composable
     override fun ConnectionSettings() = SyncConnectionSettings()
@@ -47,10 +46,6 @@ class SyncBackend(ctx: Context, private val settings: Settings) : Backend {
 /** Navidrome, Gurfy servisi, Deezer ve servis içi bağlantıları tek seferde sınar. */
 internal fun checkAll(): List<Status> {
     val out = mutableListOf<Status>()
-    if (NetworkRoute.homeHost.isNotBlank()) {
-        val home = NetworkRoute.probeNow()
-        out += Status("Adres", true, if (home) "Evdesin: ${NetworkRoute.homeHost} kullanılıyor" else NetworkRoute.describe())
-    }
     try {
         Graph.subsonic.ping()
         out += Status("Navidrome", true, "Telefondan bağlanılıyor")
@@ -124,11 +119,12 @@ internal fun checkAll(): List<Status> {
 @Composable
 internal fun SyncConnectionSettings() {
     val s = Graph.settings
-    var navidromeUrl by remember(SettingsBackup.restored) { mutableStateOf(s.navidromeUrl) }
+    // Navidrome ve Gurfy servisi aynı sunucuda: adres bir kez, portlar ayrı girilir
+    var host by remember(SettingsBackup.restored) { mutableStateOf(ServerAddress.host(s.navidromeUrl.ifBlank { s.serviceUrl })) }
+    var navidromePort by remember(SettingsBackup.restored) { mutableStateOf(ServerAddress.port(s.navidromeUrl, 4533)) }
+    var servicePort by remember(SettingsBackup.restored) { mutableStateOf(ServerAddress.port(s.serviceUrl, 8099)) }
     var user by remember(SettingsBackup.restored) { mutableStateOf(s.user) }
     var pass by remember(SettingsBackup.restored) { mutableStateOf(s.pass) }
-    var serviceUrl by remember(SettingsBackup.restored) { mutableStateOf(s.serviceUrl) }
-    var homeHost by remember(SettingsBackup.restored) { mutableStateOf(NetworkRoute.homeHost) }
     var serviceKey by remember(SettingsBackup.restored) { mutableStateOf(s.serviceKey) }
     var lbUser by remember(SettingsBackup.restored) { mutableStateOf(s.listenbrainzUser) }
     var statuses by remember { mutableStateOf<List<Status>?>(null) }
@@ -136,11 +132,10 @@ internal fun SyncConnectionSettings() {
     val scope = rememberCoroutineScope()
 
     fun save() {
-        s.navidromeUrl = navidromeUrl
+        s.navidromeUrl = ServerAddress.url(host, navidromePort)
         s.user = user
         s.pass = pass
-        s.serviceUrl = serviceUrl
-        NetworkRoute.homeHost = homeHost
+        s.serviceUrl = ServerAddress.url(host, servicePort)
         s.serviceKey = serviceKey
         s.listenbrainzUser = lbUser
         Graph.version++
@@ -158,16 +153,25 @@ internal fun SyncConnectionSettings() {
 
     val field = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
 
+    val portOnly = KeyboardOptions(keyboardType = KeyboardType.Number)
     Column {
         SettingsCard {
         InfoTitle(
-            "Navidrome",
-            "Müzik arşivinin sunucusu. Ev dışından dinlemek için sunucunun VPN adresini yaz (ZeroTier, Tailscale…). " +
-                "Evdeyken yerel adres kullanılsın istersen aşağıdaki \"Ev ağı\" kartını doldur.",
+            "Sunucu",
+            "Navidrome ve Gurfy servisinin çalıştığı ev sunucusunun adresi. Tailscale kullanıyorsan sunucunun " +
+                "Tailscale adresini yaz (100.x.x.x ya da ad.ts.net); evde de dışarıda da aynı adres çalışır.",
         )
         OutlinedTextField(
-            navidromeUrl, { navidromeUrl = it }, singleLine = true, modifier = field,
-            label = { Text("Adres") }, placeholder = { Text(DEFAULT_NAVIDROME_URL) },
+            host, { host = it }, singleLine = true, modifier = field,
+            label = { Text("Sunucu adresi") }, placeholder = { Text("ör. 100.64.0.1") },
+        )
+        }
+
+        SettingsCard {
+        InfoTitle("Navidrome", "Müzik arşivi. Port: Navidrome'un portu (genelde 4533).")
+        OutlinedTextField(
+            navidromePort, { navidromePort = it.filter(Char::isDigit).take(5) }, singleLine = true, modifier = field,
+            label = { Text("Port") }, placeholder = { Text("4533") }, keyboardOptions = portOnly,
         )
         OutlinedTextField(user, { user = it }, singleLine = true, modifier = field, label = { Text("Kullanıcı adı") })
         OutlinedTextField(
@@ -183,34 +187,14 @@ internal fun SyncConnectionSettings() {
                 "API_KEY olarak belirlediğin parola; başkalarının sunucuna şarkı indirmesini ya da silmesini engeller.",
         )
         OutlinedTextField(
-            serviceUrl, { serviceUrl = it }, singleLine = true, modifier = field,
-            label = { Text("Adres") }, placeholder = { Text(DEFAULT_SERVICE_URL) },
+            servicePort, { servicePort = it.filter(Char::isDigit).take(5) }, singleLine = true, modifier = field,
+            label = { Text("Port") }, placeholder = { Text("8099") }, keyboardOptions = portOnly,
+            supportingText = { Text("Boş bırakılırsa servis kullanılmaz") },
         )
         OutlinedTextField(
             serviceKey, { serviceKey = it }, singleLine = true, modifier = field, label = { Text("Servis parolası") },
             visualTransformation = PasswordVisualTransformation(),
         )
-        }
-
-        SettingsCard {
-        InfoTitle(
-            "Ev ağı (isteğe bağlı)",
-            "Sunucunun evdeki yerel adresi. Ağ her değiştiğinde uygulama bu adrese ulaşmayı dener: ulaşırsa Navidrome " +
-                "ve Gurfy servisi bu adresten (aynı portlarla), ulaşamazsa yukarıdaki adreslerden kullanılır. " +
-                "Wi-Fi adına bakılmaz; konum izni gerekmez.",
-        )
-        OutlinedTextField(
-            homeHost, { homeHost = it }, singleLine = true, modifier = field,
-            label = { Text("Ev ağındaki adres") }, placeholder = { Text("ör. 192.168.1.101") },
-        )
-        if (NetworkRoute.homeHost.isNotBlank() && NetworkRoute.checked) {
-            Text(
-                if (NetworkRoute.atHome) "Şu an evdesin: ${NetworkRoute.homeHost} kullanılıyor."
-                else "Şu an dışarıdasın: yukarıdaki adresler kullanılıyor.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-            )
-        }
         }
 
         SettingsCard {
@@ -247,5 +231,35 @@ internal fun SyncConnectionSettings() {
                 list.forEach { StatusRow(it) }
             }
         }
+    }
+}
+
+/** Sunucu adresi + port ⇄ tam adres ("http://100.64.0.1:4533"). */
+internal object ServerAddress {
+    private fun uri(url: String): java.net.URI? = try {
+        java.net.URI(if ("://" in url) url else "http://$url")
+    } catch (e: Exception) { null }
+
+    /** Ekranda gösterilen sunucu adresi: http ise yalnızca ad / IP, https ise şemasıyla. */
+    fun host(url: String): String {
+        val u = uri(url.trim()) ?: return ""
+        val h = u.host ?: return ""
+        return if (u.scheme == "https") "https://$h" else h
+    }
+
+    fun port(url: String, default: Int): String {
+        if (url.isBlank()) return ""
+        val u = uri(url.trim()) ?: return default.toString()
+        return (u.port.takeIf { it > 0 } ?: if (u.scheme == "https") 443 else default).toString()
+    }
+
+    /** Port boşsa o bağlantı kapalı sayılır (boş adres). */
+    fun url(host: String, port: String): String {
+        val h = host.trim().trimEnd('/')
+        val p = port.trim()
+        if (h.isEmpty() || p.isEmpty()) return ""
+        val u = uri(h) ?: return ""
+        val name = u.host ?: return ""
+        return "${u.scheme ?: "http"}://$name:$p"
     }
 }

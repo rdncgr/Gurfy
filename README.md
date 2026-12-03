@@ -109,9 +109,11 @@ sonra ZimaOS'ta Gurfy Servis'i yeniden başlat. Ayarların ve indirme kuyruğun 
 
 ### 3. Uygulamayı bağla
 Uygulamada **Ayarlar > Bağlantılar**:
-- **Navidrome adresi:** `http://SUNUCU-ADRESİ:4533`. Ev dışından erişmek için ZeroTier ya da Tailscale gibi bir VPN ile sunucunun VPN adresini yaz.
-- **Kullanıcı adı / parola:** Navidrome hesabın
-- **Gurfy servis adresi:** `http://SUNUCU-ADRESİ:8099`
+- **Sunucu adresi:** Navidrome ve Gurfy servisi aynı sunucuda olduğu için bir kez yazılır. Ev dışından da
+  dinlemek için [Tailscale](https://tailscale.com) gibi bir VPN ile sunucunun VPN adresini yaz (`100.x.x.x`);
+  bu adres evde de dışarıda da çalışır.
+- **Navidrome portu:** `4533`; **kullanıcı adı / parola:** Navidrome hesabın
+- **Gurfy servisi portu:** `8099` (boş bırakılırsa servis kullanılmaz)
 - **Servis parolası:** YAML'da `API_KEY` olarak belirlediğin parola
 - **ListenBrainz kullanıcı adı:** isteğe bağlı, öneriler ve istatistikler için (Navidrome'da da
   Kişisel ayarlar > ListenBrainz'e anahtarını gir ki dinlemeler oraya gitsin)
