@@ -12,10 +12,11 @@ import androidx.media3.exoplayer.ExoPlayer
  * Şarkılar arası geçiş (crossfade): şarkının son N saniyesinde sıradaki şarkı başlar,
  * biten şarkı kısılarak çalmaya devam eder, yeni şarkı açılarak gelir.
  *
- * Ana çalar sıradaki şarkıya erkenden geçer; biten şarkının kalan kısmını ikinci, sessiz
- * kalan bir yardımcı çalar seslendirir. Yardımcı çalar şarkının sonuna birkaç saniye kala
- * hazırlanır ki geçişte sessizlik olmasın. Radyoda, "aynı şarkıyı tekrarla"da ve kısa
- * şarkılarda devreye girmez.
+ * Ana çalar sıradaki şarkıya erkenden geçer; biten şarkının kalan kısmını ikinci bir yardımcı
+ * çalar seslendirir. Yardımcı çalar şarkının sonuna birkaç saniye kala, geçişin başlayacağı
+ * noktadan hazırlanır ve orada bekler: geçişte geri sarma (yeniden yükleme) olmaz, kesinti duyulmaz.
+ * Yeni şarkının açılması, ana çalar gerçekten çalmaya başlayınca başlar; o ana kadar biten şarkı
+ * tam sesle sürer. Radyoda, "aynı şarkıyı tekrarla"da ve kısa şarkılarda devreye girmez.
  */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class Crossfader(private val ctx: Context, private val main: ExoPlayer) {
@@ -25,11 +26,12 @@ class Crossfader(private val ctx: Context, private val main: ExoPlayer) {
     private var fading = false
     private var fadeStart = 0L
     private var fadeMs = 0L
+    private var fadeFrom = 0L // geçişin başladığı konum (ms): yardımcı çalar buradan hazırlanır
 
     private val tick = object : Runnable {
         override fun run() {
             step()
-            handler.postDelayed(this, if (fading) 40L else 250L)
+            handler.postDelayed(this, if (fading || near) 20L else 250L)
         }
     }
 
@@ -61,6 +63,9 @@ class Crossfader(private val ctx: Context, private val main: ExoPlayer) {
             main.repeatMode != Player.REPEAT_MODE_ONE && main.hasNextMediaItem()
     }
 
+    /** Geçiş noktasına bir saniyeden az kaldı: sık bakılır ki geçiş tam zamanında başlasın. */
+    private var near = false
+
     private fun step() {
         if (fading) {
             ramp()
@@ -68,17 +73,21 @@ class Crossfader(private val ctx: Context, private val main: ExoPlayer) {
         }
         val sec = seconds()
         if (!eligible(sec)) {
+            near = false
             if (helper != null && preparedFor != main.currentMediaItemIndex) dropHelper()
             return
         }
-        val remaining = main.duration - main.currentPosition
+        val d = main.duration
+        val pos = main.currentPosition
         val index = main.currentMediaItemIndex
-        // Son N+4 saniyede yardımcı çaları hazırla (ağdan yükleme payı)
-        if (remaining <= sec * 1_000L + 4_000L && preparedFor != index) prepareHelper(index)
-        if (remaining <= sec * 1_000L && remaining > 400 && preparedFor == index) begin(sec)
+        val from = d - sec * 1_000L
+        // Geçişten 6 sn önce yardımcı çaları geçiş noktasından hazırla (ağdan yükleme payı)
+        if (pos >= from - 6_000L && pos < from && preparedFor != index) prepareHelper(index, from)
+        near = preparedFor == index && pos >= from - 1_000L
+        if (pos >= from && d - pos > 400 && preparedFor == index) begin(sec)
     }
 
-    private fun prepareHelper(index: Int) {
+    private fun prepareHelper(index: Int, from: Long) {
         dropHelper()
         val item = main.currentMediaItem ?: return
         val h = ExoPlayer.Builder(ctx)
@@ -88,27 +97,39 @@ class Crossfader(private val ctx: Context, private val main: ExoPlayer) {
             )
             .build()
         h.volume = 0f
-        h.setMediaItem(item, main.currentPosition + 2_000L)
+        h.playWhenReady = false
+        h.setMediaItem(item, from)
         h.prepare()
         helper = h
         preparedFor = index
+        fadeFrom = from
     }
 
     private fun begin(sec: Int) {
         val h = helper ?: return
         if (h.playbackState != Player.STATE_READY) return // henüz hazır değil: bir sonraki adımda dene
-        h.seekTo(main.currentPosition)
+        // Yardımcı çalar geçiş noktasında bekliyor; ana çalar en fazla birkaç on ms ileride.
+        // Fark büyükse (ör. hazırlık gecikti) ileri sar: tampondaki veriye ileri sarmak anlıktır.
+        val ahead = main.currentPosition - fadeFrom
+        if (ahead > 150) h.seekTo(main.currentPosition)
         h.volume = main.volume
         h.play()
         fading = true
         fadeMs = sec * 1_000L
-        fadeStart = android.os.SystemClock.elapsedRealtime()
+        fadeStart = 0L // ana çalar yeni şarkıyı çalmaya başlayınca kurulur
         main.volume = 0f
         main.seekToNextMediaItem()
     }
 
     private fun ramp() {
-        val t = ((android.os.SystemClock.elapsedRealtime() - fadeStart).toFloat() / fadeMs).coerceIn(0f, 1f)
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (fadeStart == 0L) {
+            // Yeni şarkı henüz yükleniyor: biten şarkı tam sesle sürsün, açılma çalmaya başlayınca başlasın
+            if (main.playbackState == Player.STATE_READY && main.isPlaying) fadeStart = now
+            else if (helper?.playbackState == Player.STATE_ENDED) { main.volume = 1f; finish() }
+            return
+        }
+        val t = ((now - fadeStart).toFloat() / fadeMs).coerceIn(0f, 1f)
         // Eşit güçlü eğri: geçiş ortasında ses düşmesin
         main.volume = kotlin.math.sin(t * Math.PI / 2).toFloat()
         helper?.volume = kotlin.math.cos(t * Math.PI / 2).toFloat()

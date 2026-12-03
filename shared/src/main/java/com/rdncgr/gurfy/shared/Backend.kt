@@ -143,7 +143,8 @@ interface Library {
             (list.take(list.size / 2) + list).distinctBy { it.id }.shuffled().take(size / 4)
         }
         val pools = listOf(
-            fav.shuffled().take(size / 4),
+            // Beğenilerin hepsi her harmana girmesin: en çok dörtte biri, son çalınanlar geride
+            PlayHistory.arrange(fav).take(size / 4),
             top,
             safe { favGenres.flatMap { g -> songsByGenre(g, 150).shuffled().take(size / 8) } },
             safe { songList("recent", 40).shuffled().take(size / 6) },
@@ -153,11 +154,22 @@ interface Library {
             safe { randomSongs(size / 3) },
         ).map { it.shuffled().toMutableList() }
         val skip = exclude + Skips.disliked() // son çalışlarında hep atlananlar girmez
+        // Yakında çalınanlar önce dışarıda kalır; havuz yetmezse ikinci turda alınır.
+        // Her havuz da az önce çalanlar sona gelecek biçimde karıştırılır (aynı sıra tekrar etmesin).
+        val rec = PlayHistory.recency()
+        val fresh = pools.map { pool -> PlayHistory.arrange(pool).toMutableList() }
         val out = LinkedHashMap<String, Song>()
-        while (out.size < size && pools.any { it.isNotEmpty() }) {
-            for (p in pools) if (p.isNotEmpty()) p.removeAt(0).let { if (it.id !in skip) out.putIfAbsent(it.id, it) }
+        for (pass in 0..1) {
+            val ps = fresh.map { it.toMutableList() }
+            while (out.size < size && ps.any { it.isNotEmpty() }) {
+                for (p in ps) if (p.isNotEmpty()) p.removeAt(0).let {
+                    val recentlyPlayed = (rec[it.id] ?: 0f) > 0.5f // son çalınanların yeni yarısı
+                    if (it.id !in skip && (pass == 1 || !recentlyPlayed)) out.putIfAbsent(it.id, it)
+                }
+            }
         }
-        return out.values.take(size)
+        // Havuzların sırası sabit kalmasın: her harman farklı bir düzende ve tekrar eden ikililer ayrılarak
+        return PlayHistory.arrange(out.values.take(size))
     }
 }
 

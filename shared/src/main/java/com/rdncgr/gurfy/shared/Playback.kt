@@ -179,9 +179,16 @@ class PlaybackService : MediaSessionService() {
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
+    // Uygulama son kullanılanlardan kaydırılıp kapatılınca müzik de tamamen durur ve bildirim kalkar
     override fun onTaskRemoved(rootIntent: Intent?) {
-        val p = session?.player
-        if (p == null || !p.playWhenReady || p.mediaItemCount == 0) stopSelf()
+        crossfader?.release()
+        crossfader = null
+        session?.player?.let {
+            it.pause()
+            it.stop()
+            it.clearMediaItems()
+        }
+        stopSelf()
     }
 
     override fun onDestroy() {
@@ -326,12 +333,41 @@ class PlayerController(private val ctx: Context) {
         if (current?.isRadio == true) return // radyoda kendi rastgele düğmesi var
         when {
             // Hiçbir şey çalmıyorsa seçilen moda göre hemen başla
-            idle && m == PlayMode.SHUFFLE -> startFrom { Graph.subsonic.randomSongs() }
-            idle && m == PlayMode.SMART -> startFrom { Graph.subsonic.smartMix() }
-            else -> withController { c ->
-                c.shuffleModeEnabled = m == PlayMode.SHUFFLE
-                if (m == PlayMode.SMART) extendSmart()
+            idle && m == PlayMode.SHUFFLE -> startFrom(endlessMix = true) { Graph.subsonic.randomSongs() }
+            idle && m == PlayMode.SMART -> startFrom(endlessMix = true) { Graph.subsonic.smartMix() }
+            // Çalan şarkı sürer; sıradakiler yeni moda göre baştan kurulur
+            m == PlayMode.SHUFFLE -> replaceUpcoming(PlayHistory.arrange(source.filter { it.id != current?.id }))
+            m == PlayMode.SMART -> {
+                replaceUpcoming(emptyList())
+                extendSmart()
             }
+            else -> {
+                // Karışık kapandı: açılan listenin sırasına, çalan şarkıdan sonrasıyla dön
+                val cur = current
+                val at = source.indexOfFirst { it.id == cur?.id }
+                replaceUpcoming(if (at >= 0) source.drop(at + 1) else emptyList())
+            }
+        }
+    }
+
+    /** Çalmaya başlanan liste (karışık kapatılınca bu sıraya dönülür). */
+    private var source: List<Song> = emptyList()
+
+    /** Kütüphaneden rastgele / sana özel başlatıldı: sıra bitmeden yenisi eklenir. */
+    private var endless = false
+
+    /** Çalan şarkıyı kesmeden sıranın geri kalanını değiştirir. */
+    private fun replaceUpcoming(next: List<Song>) {
+        val cur = current ?: return
+        withController { c ->
+            c.shuffleModeEnabled = false
+            val i = c.currentMediaItemIndex
+            if (i + 1 < c.mediaItemCount) c.removeMediaItems(i + 1, c.mediaItemCount)
+            if (i > 0) c.removeMediaItems(0, i)
+            if (next.isNotEmpty()) c.addMediaItems(next.map(::toItem))
+            queue = listOf(cur) + next
+            index = 0
+            maybeExtend(c)
         }
     }
 
@@ -340,13 +376,17 @@ class PlayerController(private val ctx: Context) {
         if (mode == PlayMode.SHUFFLE) Graph.subsonic.randomSongs() else Graph.subsonic.smartMix()
     }
 
-    private fun startFrom(source: () -> List<Song>) {
+    private fun startFrom(endlessMix: Boolean = false, source: () -> List<Song>) {
         if (preparing) return
         preparing = true
         Graph.scope.launch {
             try {
                 val songs = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { source() }
-                if (songs.isEmpty()) Graph.toast("Kütüphanede şarkı yok") else play(songs, 0, ordered = true)
+                if (songs.isEmpty()) Graph.toast("Kütüphanede şarkı yok")
+                else {
+                    play(songs, 0, ordered = true)
+                    endless = endlessMix
+                }
             } catch (e: Exception) {
                 Graph.toast(errorText(e, "Bağlantı kurulamadı"))
             } finally {
@@ -355,17 +395,19 @@ class PlayerController(private val ctx: Context) {
         }
     }
 
-    /** Sana özel modda sıranın sonuna yeni harman ekler. */
+    /** Sana özel modda (ya da kütüphaneden başlatılan rastgelede) sıranın sonuna yeni harman ekler. */
     private fun extendSmart() {
-        if (preparing || mode != PlayMode.SMART) return
+        if (preparing || (mode != PlayMode.SMART && !(mode == PlayMode.SHUFFLE && endless))) return
         preparing = true
         val have = queue.map { it.id }.toSet()
+        val smart = mode == PlayMode.SMART
         Graph.scope.launch {
             try {
                 val more = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    Graph.subsonic.smartMix(30, exclude = have)
+                    if (smart) Graph.subsonic.smartMix(30, exclude = have)
+                    else PlayHistory.arrange(Graph.subsonic.randomSongs(60).filter { it.id !in have }).take(30)
                 }
-                if (more.isNotEmpty() && mode == PlayMode.SMART) {
+                if (more.isNotEmpty() && mode == (if (smart) PlayMode.SMART else PlayMode.SHUFFLE)) {
                     queue = queue + more
                     controller?.addMediaItems(more.map(::toItem))
                 }
@@ -379,13 +421,26 @@ class PlayerController(private val ctx: Context) {
 
     private fun maybeExtend(c: MediaController) {
         if (current?.isRadio == true) return
-        if (mode == PlayMode.SMART && c.mediaItemCount - c.currentMediaItemIndex <= 3) extendSmart()
+        val more = mode == PlayMode.SMART || (mode == PlayMode.SHUFFLE && endless && repeat == Player.REPEAT_MODE_OFF)
+        if (more && c.mediaItemCount - c.currentMediaItemIndex <= 3) extendSmart()
     }
 
     fun connect() {
         if (controller != null) return
         val token = SessionToken(ctx, ComponentName(ctx, PlaybackService::class.java))
-        val future = MediaController.Builder(ctx, token).buildAsync()
+        val future = MediaController.Builder(ctx, token)
+            .setListener(object : MediaController.Listener {
+                // Servis kapandı (ör. uygulama son kullanılanlardan kaydırıldı): yeniden bağlanılsın
+                override fun onDisconnected(c: MediaController) {
+                    if (controller === c) {
+                        controller = null
+                        queue = emptyList()
+                        index = 0
+                        playing = false
+                    }
+                }
+            })
+            .buildAsync()
         future.addListener({
             try {
                 val c = future.get()
@@ -426,6 +481,7 @@ class PlayerController(private val ctx: Context) {
 
                     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                         retriedId = null
+                        mediaItem?.mediaId?.let(PlayHistory::played)
                         maybeExtend(c)
                         Scrobbler.reset() // aynı şarkı tekrarlansa da yeni bir dinleme sayılır
                     }
@@ -499,17 +555,29 @@ class PlayerController(private val ctx: Context) {
         if (songs.isEmpty()) return
         Preview.stop()
         val from = start.coerceIn(0, songs.size - 1)
-        val seed = mode == PlayMode.SMART && !ordered && !shuffled && !songs[0].isRadio && songs.size > 1
-        if (seed) {
-            queue = listOf(songs[from])
-            index = 0
-        } else {
-            queue = songs
-            index = from
+        val radio = songs[0].isRadio
+        endless = false
+        source = if (radio) emptyList() else songs
+        val seed = mode == PlayMode.SMART && !ordered && !shuffled && !radio && songs.size > 1
+        when {
+            seed -> {
+                queue = listOf(songs[from])
+                index = 0
+            }
+            // Karışık: sırayı uygulama kurar (son çalınanlar sona, aynı ikili art arda gelmez)
+            !radio && (shuffled || mode == PlayMode.SHUFFLE) && songs.size > 1 -> {
+                queue = if (shuffled) PlayHistory.arrange(songs)
+                else listOf(songs[from]) + PlayHistory.arrange(songs.filterIndexed { i, _ -> i != from }, after = songs[from].id)
+                index = 0
+            }
+            else -> {
+                queue = songs
+                index = from
+            }
         }
         val list = queue
         withController { c ->
-            c.shuffleModeEnabled = if (list[0].isRadio) false else shuffled || mode == PlayMode.SHUFFLE
+            c.shuffleModeEnabled = false
             c.repeatMode = if (list[0].isRadio) Player.REPEAT_MODE_OFF else repeat
             c.setMediaItems(list.map(::toItem), index, 0L)
             c.prepare()
@@ -830,4 +898,76 @@ object Skips {
     /** Karışığa alınmayacak şarkılar. */
     @Synchronized
     fun disliked(): Set<String> = data().filterValues { it.length >= 3 && it.takeLast(3) == "sss" }.keys.toSet()
+}
+
+
+/**
+ * Karışık çalmanın hafızası: son çalınan şarkılar ve hangi şarkıdan sonra hangisinin geldiği.
+ * Rastgele ve sana özel karışık sırası bununla kurulur: yakında çalınanlar sona itilir,
+ * aynı iki şarkı art arda gelmez. Telefonda saklanır (son 300 şarkı).
+ */
+object PlayHistory {
+    private const val KEEP = 300
+    private var recent: ArrayDeque<String>? = null
+
+    @Synchronized
+    private fun list(): ArrayDeque<String> = recent ?: ArrayDeque<String>().also { d ->
+        Graph.settings.prefs.getString("recentPlayed", "")?.split('\n')?.filter { it.isNotBlank() }?.forEach { d.addLast(it) }
+        recent = d
+    }
+
+    @Synchronized
+    fun played(id: String) {
+        val d = list()
+        if (d.lastOrNull() == id) return
+        d.addLast(id)
+        while (d.size > KEEP) d.removeFirst()
+        Graph.settings.prefs.edit().putString("recentPlayed", d.joinToString("\n")).apply()
+    }
+
+    /** Şarkı ne kadar yakın zamanda çalındı: 0 = hiç ya da çok önce, 1 = az önce. */
+    @Synchronized
+    fun recency(): Map<String, Float> {
+        val d = list()
+        val n = d.size
+        return d.withIndex().associate { (i, id) -> id to (i + 1).toFloat() / n }
+    }
+
+    /** Daha önce A'dan hemen sonra çalan şarkılar. */
+    @Synchronized
+    private fun followers(): Map<String, Set<String>> {
+        val d = list().toList()
+        val out = HashMap<String, MutableSet<String>>()
+        for (i in 0 until d.size - 1) out.getOrPut(d[i]) { HashSet() } += d[i + 1]
+        return out
+    }
+
+    /**
+     * Listeyi karıştırır: her seferinde farklı, yakında çalınanlar daha geride, daha önce art arda
+     * çalmış iki şarkı yan yana gelmez. [after]: listeden önce çalacak şarkı.
+     */
+    fun arrange(songs: List<Song>, after: String? = null): List<Song> {
+        if (songs.size < 2) return songs
+        val rec = recency()
+        val rnd = java.util.Random()
+        // Rastgele puan + yakınlık cezası: az önce çalan şarkı büyük olasılıkla listenin sonlarına düşer
+        val sorted = songs.distinctBy { it.id }
+            .map { it to rnd.nextFloat() + 1.5f * (rec[it.id] ?: 0f) }
+            .sortedBy { it.second }.map { it.first }.toMutableList()
+        return avoidRepeats(sorted, after)
+    }
+
+    /** Sırayı bozmadan, daha önce art arda çalmış ikilileri ayırır (gerekirse ileriden biriyle yer değiştirir). */
+    fun avoidRepeats(songs: List<Song>, after: String? = null): List<Song> {
+        val f = followers()
+        if (f.isEmpty() || songs.size < 3) return songs
+        val out = songs.toMutableList()
+        for (i in out.indices) {
+            val prev = if (i == 0) after else out[i - 1].id
+            if (prev == null || out[i].id !in (f[prev] ?: emptySet())) continue
+            val j = (i + 1 until out.size).firstOrNull { out[it].id !in (f[prev] ?: emptySet()) } ?: continue
+            val t = out[i]; out[i] = out[j]; out[j] = t
+        }
+        return out
+    }
 }
