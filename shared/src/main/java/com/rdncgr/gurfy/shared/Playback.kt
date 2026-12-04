@@ -333,8 +333,8 @@ class PlayerController(private val ctx: Context) {
         if (current?.isRadio == true) return // radyoda kendi rastgele düğmesi var
         when {
             // Hiçbir şey çalmıyorsa seçilen moda göre hemen başla
-            idle && m == PlayMode.SHUFFLE -> startFrom(endlessMix = true) { Graph.subsonic.randomSongs() }
-            idle && m == PlayMode.SMART -> startFrom(endlessMix = true) { Graph.subsonic.smartMix() }
+            idle && m == PlayMode.SHUFFLE -> startFrom { Graph.subsonic.randomSongs() }
+            idle && m == PlayMode.SMART -> startFrom { Graph.subsonic.smartMix() }
             // Çalan şarkı sürer; sıradakiler yeni moda göre baştan kurulur
             m == PlayMode.SHUFFLE -> replaceUpcoming(PlayHistory.arrange(source.filter { it.id != current?.id }))
             m == PlayMode.SMART -> {
@@ -352,9 +352,6 @@ class PlayerController(private val ctx: Context) {
 
     /** Çalmaya başlanan liste (karışık kapatılınca bu sıraya dönülür). */
     private var source: List<Song> = emptyList()
-
-    /** Kütüphaneden rastgele / sana özel başlatıldı: sıra bitmeden yenisi eklenir. */
-    private var endless = false
 
     /** Çalan şarkıyı kesmeden sıranın geri kalanını değiştirir. */
     private fun replaceUpcoming(next: List<Song>) {
@@ -376,17 +373,14 @@ class PlayerController(private val ctx: Context) {
         if (mode == PlayMode.SHUFFLE) Graph.subsonic.randomSongs() else Graph.subsonic.smartMix()
     }
 
-    private fun startFrom(endlessMix: Boolean = false, source: () -> List<Song>) {
+    private fun startFrom(source: () -> List<Song>) {
         if (preparing) return
         preparing = true
         Graph.scope.launch {
             try {
                 val songs = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { source() }
                 if (songs.isEmpty()) Graph.toast("Kütüphanede şarkı yok")
-                else {
-                    play(songs, 0, ordered = true)
-                    endless = endlessMix
-                }
+                else play(songs, 0, ordered = true)
             } catch (e: Exception) {
                 Graph.toast(errorText(e, "Bağlantı kurulamadı"))
             } finally {
@@ -395,24 +389,38 @@ class PlayerController(private val ctx: Context) {
         }
     }
 
-    /** Sana özel modda (ya da kütüphaneden başlatılan rastgelede) sıranın sonuna yeni harman ekler. */
+    /**
+     * Rastgele ve sana özel modda liste sonu yoktur: sıra bitmeye yaklaşınca sonuna yeni şarkılar eklenir.
+     * Sunucuya / kütüphaneye ulaşılamazsa sıradaki şarkılar yeniden karıştırılıp eklenir, çalma durmaz.
+     */
     private fun extendSmart() {
-        if (preparing || (mode != PlayMode.SMART && !(mode == PlayMode.SHUFFLE && endless))) return
+        if (preparing || (mode != PlayMode.SMART && mode != PlayMode.SHUFFLE)) return
         preparing = true
-        val have = queue.map { it.id }.toSet()
+        val q = queue
+        // Yalnızca yakın geçmiş dışarıda kalır; küçük kütüphanede şarkılar tükenmesin
+        val have = q.takeLast(100).map { it.id }.toSet()
         val smart = mode == PlayMode.SMART
         Graph.scope.launch {
             try {
                 val more = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    if (smart) Graph.subsonic.smartMix(30, exclude = have)
-                    else PlayHistory.arrange(Graph.subsonic.randomSongs(60).filter { it.id !in have }).take(30)
+                    val fetched = try {
+                        if (smart) Graph.subsonic.smartMix(30, exclude = have).ifEmpty { Graph.subsonic.smartMix(30) }
+                        else {
+                            val r = Graph.subsonic.randomSongs(60)
+                            PlayHistory.arrange(r.filter { it.id !in have }.ifEmpty { r }).take(30)
+                        }
+                    } catch (e: Exception) { emptyList() }
+                    // Çevrimdışı ya da boş: sıradaki şarkılarla (telefondakiler, indirilenler) devam
+                    fetched.ifEmpty {
+                        val pool = q.filter { !it.isRadio }.distinctBy { it.id }
+                        val recentIds = q.takeLast(minOf(3, pool.size - 1).coerceAtLeast(0)).map { it.id }.toSet()
+                        PlayHistory.arrange(pool.filter { it.id !in recentIds }, after = q.lastOrNull()?.id).take(30)
+                    }
                 }
-                if (more.isNotEmpty() && mode == (if (smart) PlayMode.SMART else PlayMode.SHUFFLE)) {
+                if (more.isNotEmpty() && mode == (if (smart) PlayMode.SMART else PlayMode.SHUFFLE) && current?.isRadio != true) {
                     queue = queue + more
                     controller?.addMediaItems(more.map(::toItem))
                 }
-            } catch (e: Exception) {
-                // çevrimdışıysa mevcut sırayla devam
             } finally {
                 preparing = false
             }
@@ -421,7 +429,7 @@ class PlayerController(private val ctx: Context) {
 
     private fun maybeExtend(c: MediaController) {
         if (current?.isRadio == true) return
-        val more = mode == PlayMode.SMART || (mode == PlayMode.SHUFFLE && endless && repeat == Player.REPEAT_MODE_OFF)
+        val more = mode == PlayMode.SMART || mode == PlayMode.SHUFFLE
         if (more && c.mediaItemCount - c.currentMediaItemIndex <= 3) extendSmart()
     }
 
@@ -556,7 +564,6 @@ class PlayerController(private val ctx: Context) {
         Preview.stop()
         val from = start.coerceIn(0, songs.size - 1)
         val radio = songs[0].isRadio
-        endless = false
         source = if (radio) emptyList() else songs
         val seed = mode == PlayMode.SMART && !ordered && !shuffled && !radio && songs.size > 1
         when {
