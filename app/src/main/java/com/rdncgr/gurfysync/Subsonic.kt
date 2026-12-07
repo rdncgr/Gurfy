@@ -223,6 +223,9 @@ class Subsonic(private val s: Settings, private val cacheDir: File) : Library {
         duration = o.optDouble("duration", 0.0).toInt(),
         playCount = o.optInt("playCount", 0),
         starred = o.optBoolean("starred", false),
+        added = o.strOrNull("createdAt")?.let { t ->
+            try { java.time.OffsetDateTime.parse(t).toInstant().toEpochMilli() } catch (e: Exception) { 0L }
+        } ?: 0L,
     )
 
     /**

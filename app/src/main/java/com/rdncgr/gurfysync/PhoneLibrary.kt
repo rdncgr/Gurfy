@@ -127,18 +127,19 @@ class PhoneLibrary(private val ctx: Context, private val base: Library) : Librar
     override fun songList(kind: String, size: Int): List<Song> {
         val server = base.songList(kind, size)
         if (kind != "newest") return server
-        // Son 30 günde telefona gelen şarkılar sunucudaki son eklenenlerle sırayla karışır
-        val since = System.currentTimeMillis() - 30L * 24 * 3600 * 1000
-        val phone = phoneOnly().filter { it.added >= since }.sortedByDescending { it.added }.map { it.song }
+        // Telefona gelen şarkılar sunucudakilerle eklenme tarihine göre birleşir (en yeni başta)
+        val phone = phoneOnly().map { it.song.copy(added = it.added) }
         if (phone.isEmpty()) return server
-        val out = ArrayList<Song>(size)
-        val a = server.iterator()
-        val b = phone.iterator()
-        while (out.size < size && (a.hasNext() || b.hasNext())) {
-            if (a.hasNext()) out += a.next()
-            if (b.hasNext() && out.size < size) out += b.next()
+        if (server.isNotEmpty() && server.all { it.added == 0L }) {
+            // Sunucu tarih vermedi (yedek yol): yalnızca son 7 günün telefon şarkıları başa gelir
+            val since = System.currentTimeMillis() - 7L * 24 * 3600 * 1000
+            return (phone.filter { it.added >= since }.sortedByDescending { it.added } + server).take(size)
         }
-        return out
+        // Sunucu listesinin en eskisinden de eski telefon şarkıları listeye girmez (sıra bozulmasın)
+        val oldest = if (server.size >= size) server.minOf { it.added } else 0L
+        return (server + phone.filter { it.added >= oldest })
+            .sortedByDescending { it.added }
+            .take(size)
     }
 
     override fun randomSongs(size: Int): List<Song> {

@@ -52,6 +52,8 @@ data class Song(
     val genre: String? = null,
     /** Telefonun kendi müzik kütüphanesindeki dosya (content:// adresi). */
     val localUri: String? = null,
+    /** Kütüphaneye eklenme zamanı (ms); bilinmiyorsa 0. "Son eklenenler" birleştirmesinde kullanılır. */
+    val added: Long = 0,
 ) {
     val isRadio: Boolean get() = streamUrl != null
     val isLocal: Boolean get() = localUri != null
