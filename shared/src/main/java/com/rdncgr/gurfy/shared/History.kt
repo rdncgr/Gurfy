@@ -162,7 +162,7 @@ fun ForgottenSection(title: String, refresh: Int) {
 @Composable
 fun StatsScreen(nav: Nav) {
     var period by rememberSaveable { mutableStateOf("1month") }
-    val periods = listOf("7day" to "7 gün", "1month" to "1 ay", "12month" to "1 yıl", "overall" to "Tümü")
+    val periods = listOf("7day" to "7 gün", "1month" to "1 ay", "12month" to "Bu yıl", "overall" to "Tümü")
 
     Column(Modifier.fillMaxSize()) {
         Header("Dinleme istatistiklerim", nav)
@@ -194,7 +194,7 @@ private fun StatsContent(st: ListenStats, period: String, nav: Nav) {
             ) {
                 Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("Toplam dinleme", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(if (period == "overall") "Toplam dinleme" else "Bu dönemde dinleme", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text("${st.total}", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                         Text(lbUser + " · ListenBrainz", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }

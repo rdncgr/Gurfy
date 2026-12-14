@@ -1482,7 +1482,7 @@ from itertools import zip_longest
 
 # Uygulamadaki dönem adları -> ListenBrainz aralıkları
 PERIODS = {"7day": "week", "1month": "month", "3month": "quarter", "6month": "half_yearly",
-           "12month": "year", "overall": "all_time"}
+           "12month": "year", "overall": "all_time", "thisyear": "this_year"}
 _cache = {}  # anahtar -> (zaman, veri)
 
 
@@ -1561,20 +1561,81 @@ def lb_listen_count(user: str) -> int:
     return int((lb_get(f"user/{quote(user)}/listen-count").get("payload") or {}).get("count") or 0)
 
 
+# İstatistik ekranının dönemleri. ListenBrainz'in "week"/"month"/"year" aralıkları son 7/30 gün değil, GEÇEN takvim
+# haftası/ayı/yılıdır (iki sekme aynı görünüyordu). Kısa dönemler dinlemelerden sayılır; yıl için "bu yıl" kullanılır.
+ROLLING_DAYS = {"7day": 7, "1month": 30}
+
+
+def recent_listens(user: str, days: int, limit: int = 10000) -> List[dict]:
+    """Son [days] günün dinlemeleri (yeniden eskiye)."""
+    since = int(time.time()) - days * 86400
+    out, max_ts = [], None
+    while len(out) < limit:
+        params = {"count": 1000}
+        if max_ts:
+            params["max_ts"] = max_ts
+        rows = (lb_get(f"user/{quote(user)}/listens", **params).get("payload") or {}).get("listens") or []
+        fresh = [r for r in rows if int(r.get("listened_at") or 0) >= since]
+        out += fresh
+        if len(rows) < 1000 or len(fresh) < len(rows):
+            break
+        max_ts = int(rows[-1].get("listened_at") or 0)
+    return out
+
+
+def stats_from_listens(listens: List[dict]):
+    """Dinlemelerden en çok dinlenen sanatçı, şarkı ve albümler (ListenBrainz istatistikleriyle aynı biçim)."""
+    artists, tracks, albums = {}, {}, {}
+    for l in listens:
+        tm = l.get("track_metadata") or {}
+        artist, title, album = tm.get("artist_name") or "", tm.get("track_name") or "", tm.get("release_name") or ""
+        caa = (tm.get("mbid_mapping") or {}).get("caa_release_mbid")
+        if artist:
+            a = artists.setdefault(norm(artist), {"name": artist, "plays": 0, "image": None})
+            a["plays"] += 1
+        if artist and title:
+            t = tracks.setdefault(norm(artist) + "|" + norm(title), {"artist": artist, "title": title, "plays": 0})
+            t["plays"] += 1
+        if artist and album:
+            b = albums.setdefault(norm(artist) + "|" + norm(album), {"name": album, "artist": artist, "plays": 0, "image": None})
+            b["plays"] += 1
+            if caa and not b["image"]:
+                b["image"] = f"https://coverartarchive.org/release/{caa}/front-250"
+
+    def top(d, n):
+        return sorted(d.values(), key=lambda x: -x["plays"])[:n]
+    return top(artists, 10), top(tracks, 25), top(albums, 10)
+
+
+def listens_this_year(user: str) -> int:
+    """Bu takvim yılındaki dinleme sayısı (ListenBrainz dinleme etkinliği; geçen yılın ayları da gelir, atlanır)."""
+    start = time.mktime((time.localtime().tm_year, 1, 1, 0, 0, 0, 0, 0, -1))
+    rows = (lb_get(f"stats/user/{quote(user)}/listening-activity", range="this_year").get("payload") or {}) \
+        .get("listening_activity") or []
+    return sum(int(r.get("listen_count") or 0) for r in rows if int(r.get("from_ts") or 0) >= start)
+
+
 @app.get("/history/stats", dependencies=[Depends(auth)])
 def history_stats(user: str, period: str = "1month"):
-    """En çok dinlenen sanatçılar, şarkılar, albümler (dönem: 7day, 1month, 12month, overall)."""
+    """En çok dinlenen sanatçılar, şarkılar, albümler. Dönem: 7day (son 7 gün), 1month (son 30 gün),
+    12month (bu yıl), overall (tümü). Toplam da seçilen dönemin dinleme sayısıdır."""
     user = need_user(user)
     if period not in PERIODS:
         period = "1month"
 
     def build():
-        with ThreadPoolExecutor(4) as ex:
-            fu = ex.submit(lb_listen_count, user)
-            fa = ex.submit(top_artists, user, period, 10)
-            ft = ex.submit(top_tracks, user, period, 25)
-            fb = ex.submit(top_albums, user, period, 10)
-            total, artists, tracks, albums = fu.result(), fa.result(), ft.result(), fb.result()
+        if period in ROLLING_DAYS:
+            listens = recent_listens(user, ROLLING_DAYS[period])
+            artists, tracks, albums = stats_from_listens(listens)
+            total = len(listens)
+        else:
+            lb_period = "thisyear" if period == "12month" else period
+            with ThreadPoolExecutor(4) as ex:
+                fu = ex.submit(listens_this_year if period == "12month" else lb_listen_count, user)
+                fa = ex.submit(top_artists, user, lb_period, 10)
+                ft = ex.submit(top_tracks, user, lb_period, 25)
+                fb = ex.submit(top_albums, user, lb_period, 10)
+                total, artists, tracks, albums = fu.result(), fa.result(), ft.result(), fb.result()
         return {"user": user, "period": period, "total": total,
                 "artists": artists, "tracks": with_library(tracks), "albums": albums}
 

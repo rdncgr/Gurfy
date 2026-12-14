@@ -403,7 +403,7 @@ object Catalog {
     /** Uygulamadaki dönem adları -> ListenBrainz aralıkları. */
     private val PERIODS = mapOf(
         "7day" to "week", "1month" to "month", "3month" to "quarter", "6month" to "half_yearly",
-        "12month" to "year", "overall" to "all_time",
+        "12month" to "year", "overall" to "all_time", "thisyear" to "this_year",
     )
 
     /** ListenBrainz istatistiği; 100'den fazlası sayfa sayfa alınır. */
@@ -440,17 +440,95 @@ object Catalog {
                 .put("image", if (mbid.isNotBlank() && mbid != "null") "https://coverartarchive.org/release/$mbid/front-250" else JSONObject.NULL)
         }
 
+    // İstatistik ekranının dönemleri. ListenBrainz'in "week"/"month"/"year" aralıkları son 7/30 gün değil, GEÇEN
+    // takvim haftası/ayı/yılıdır (iki sekme aynı görünüyordu). Kısa dönemler dinlemelerden sayılır; yıl "bu yıl".
+    private val ROLLING_DAYS = mapOf("7day" to 7, "1month" to 30)
+
+    /** Son [days] günün dinlemeleri (yeniden eskiye). */
+    private fun recentListens(u: String, days: Int, limit: Int = 10000): List<JSONObject> {
+        val since = System.currentTimeMillis() / 1000 - days * 86400L
+        val out = mutableListOf<JSONObject>()
+        var maxTs: Long? = null
+        while (out.size < limit) {
+            val url = "https://api.listenbrainz.org/1/user/${enc(u)}/listens?count=1000" + (maxTs?.let { "&max_ts=$it" } ?: "")
+            val rows = list(lbGet(url).optJSONObject("payload")?.optJSONArray("listens"))
+            val fresh = rows.filter { it.optLong("listened_at") >= since }
+            out += fresh
+            if (rows.size < 1000 || fresh.size < rows.size) break
+            maxTs = rows.last().optLong("listened_at")
+        }
+        return out
+    }
+
+    /** Dinlemelerden en çok dinlenen sanatçı, şarkı ve albümler (ListenBrainz istatistikleriyle aynı biçim). */
+    private fun statsFromListens(listens: List<JSONObject>): Triple<List<JSONObject>, List<JSONObject>, List<JSONObject>> {
+        val artists = LinkedHashMap<String, JSONObject>()
+        val tracks = LinkedHashMap<String, JSONObject>()
+        val albums = LinkedHashMap<String, JSONObject>()
+        fun JSONObject.bump() = put("plays", optInt("plays") + 1)
+        for (l in listens) {
+            val tm = l.optJSONObject("track_metadata") ?: continue
+            val artist = tm.optString("artist_name").takeIf { it.isNotBlank() && it != "null" } ?: continue
+            val title = tm.optString("track_name").takeIf { it.isNotBlank() && it != "null" }
+            val album = tm.optString("release_name").takeIf { it.isNotBlank() && it != "null" }
+            val caa = tm.optJSONObject("mbid_mapping")?.optString("caa_release_mbid")?.takeIf { it.isNotBlank() && it != "null" }
+            artists.getOrPut(norm(artist)) {
+                JSONObject().put("name", artist).put("plays", 0).put("image", JSONObject.NULL)
+            }.bump()
+            if (title != null) tracks.getOrPut(norm(artist) + "|" + norm(title)) {
+                JSONObject().put("artist", artist).put("title", title).put("plays", 0)
+            }.bump()
+            if (album != null) {
+                val b = albums.getOrPut(norm(artist) + "|" + norm(album)) {
+                    JSONObject().put("name", album).put("artist", artist).put("plays", 0).put("image", JSONObject.NULL)
+                }.bump()
+                if (caa != null && b.isNull("image")) b.put("image", "https://coverartarchive.org/release/$caa/front-250")
+            }
+        }
+        fun top(m: Map<String, JSONObject>, n: Int) = m.values.sortedByDescending { it.optInt("plays") }.take(n)
+        return Triple(top(artists, 10), top(tracks, 25), top(albums, 10))
+    }
+
+    /** Bu takvim yılındaki dinleme sayısı (dinleme etkinliğinde geçen yılın ayları da gelir, atlanır). */
+    private fun listensThisYear(u: String): Int {
+        val start = java.util.Calendar.getInstance().apply {
+            set(get(java.util.Calendar.YEAR), java.util.Calendar.JANUARY, 1, 0, 0, 0)
+        }.timeInMillis / 1000
+        val rows = list(
+            lbGet("https://api.listenbrainz.org/1/stats/user/${enc(u)}/listening-activity?range=this_year")
+                .optJSONObject("payload")?.optJSONArray("listening_activity"),
+        )
+        return rows.filter { it.optLong("from_ts") >= start }.sumOf { it.optInt("listen_count") }
+    }
+
+    /**
+     * En çok dinlenenler. Dönem: 7day (son 7 gün), 1month (son 30 gün), 12month (bu yıl), overall (tümü).
+     * Toplam da seçilen dönemin dinleme sayısıdır.
+     */
     fun stats(uIn: String, periodIn: String): JSONObject {
         val u = requireUser(uIn)
         val period = periodIn.takeIf { it in PERIODS } ?: "1month"
         return cached("stats|${norm(u)}|$period", 600) {
-            val fu = pool.submit(Callable { lbListenCount(u).optInt("listens") })
-            val fa = pool.submit(Callable { topArtists(u, period, 10) })
-            val ft = pool.submit(Callable { topTracks(u, period, 25) })
-            val fb = pool.submit(Callable { topAlbums(u, period, 10) })
-            JSONObject().put("user", u).put("period", period).put("total", fu.get())
-                .put("artists", JSONArray(fa.get())).put("tracks", JSONArray(Local.library.withLibrary(ft.get())))
-                .put("albums", JSONArray(fb.get()))
+            val days = ROLLING_DAYS[period]
+            val total: Int
+            val artists: List<JSONObject>
+            val tracks: List<JSONObject>
+            val albums: List<JSONObject>
+            if (days != null) {
+                val listens = recentListens(u, days)
+                val (a, t, b) = statsFromListens(listens)
+                total = listens.size; artists = a; tracks = t; albums = b
+            } else {
+                val lbPeriod = if (period == "12month") "thisyear" else period
+                val fu = pool.submit(Callable { if (period == "12month") listensThisYear(u) else lbListenCount(u).optInt("listens") })
+                val fa = pool.submit(Callable { topArtists(u, lbPeriod, 10) })
+                val ft = pool.submit(Callable { topTracks(u, lbPeriod, 25) })
+                val fb = pool.submit(Callable { topAlbums(u, lbPeriod, 10) })
+                total = fu.get(); artists = fa.get(); tracks = ft.get(); albums = fb.get()
+            }
+            JSONObject().put("user", u).put("period", period).put("total", total)
+                .put("artists", JSONArray(artists)).put("tracks", JSONArray(Local.library.withLibrary(tracks)))
+                .put("albums", JSONArray(albums))
         }
     }
 
