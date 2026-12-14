@@ -15,6 +15,8 @@ dependencyResolutionManagement {
 }
 rootProject.name = "Gurfy"
 
+// Tasarım sistemi: renkler, ölçüler, yazı, hareket, tema
+include(":designsystem")
 // Ortak arayüz: ekranlar, oynatıcı, modeller. İki uygulama da bunu kullanır.
 include(":shared")
 // Gurfy Sync: Navidrome + Gurfy servisi (ev sunucusu) ile çalışır

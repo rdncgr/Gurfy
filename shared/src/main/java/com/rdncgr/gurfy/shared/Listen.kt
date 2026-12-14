@@ -683,7 +683,7 @@ class ListenService : Service() {
         setTextColor(0xFFFFFFFF.toInt())
         gravity = Gravity.CENTER_VERTICAL
         setPadding(dp(16), dp(12), dp(20), dp(12))
-        background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(0x22FFFFFF) }
+        background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(com.rdncgr.gurfy.design.GurfyPalette.GlassWhite.toArgb()) }
         setOnClickListener { removeChoice(); onClick() }
     }
 

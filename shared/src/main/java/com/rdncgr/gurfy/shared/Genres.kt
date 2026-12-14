@@ -31,10 +31,7 @@ import org.json.JSONObject
 // Türler: Navidrome dosyalardaki tür etiketini okur. Türü olmayan şarkılara Gurfy servisi
 // Apple Music / Deezer türlerinden tür yazabilir ("Tür ekle").
 
-private val tilePalette = listOf(
-    Color(0xFF8C5A2B), Color(0xFF2F6B5E), Color(0xFF5B4B8A), Color(0xFF8A3B4F),
-    Color(0xFF34618F), Color(0xFF6E7A2E), Color(0xFF7A4E7A), Color(0xFF3F6F3A),
-)
+private val tilePalette = com.rdncgr.gurfy.design.GurfyPalette.GenreTiles
 
 private fun tileColor(name: String) = tilePalette[Math.floorMod(name.lowercase().hashCode(), tilePalette.size)]
 

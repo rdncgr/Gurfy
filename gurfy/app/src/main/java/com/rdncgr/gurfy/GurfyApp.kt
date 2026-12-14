@@ -107,7 +107,7 @@ class GurfyBackend(ctx: Context) : Backend {
     override val libraryReady: Boolean = true
     override val serviceReady: Boolean = true
     override val hasRemoteLibrary: Boolean = false
-    override val accent: Color = Color(0xFF4BC3B4)
+    override val accent: Color = com.rdncgr.gurfy.design.GurfyPalette.GurfyTeal
     override val releaseTag = "gurfy-v"
 
     override fun start(ctx: Context) {

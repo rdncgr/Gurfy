@@ -216,21 +216,7 @@ fun SectionTitle(text: String, actionLabel: String? = null, onAction: () -> Unit
     }
 }
 
-// --------------------------------------------------------------------- tema
-
-/** Koyu tema; vurgu rengi uygulamaya göre (Sync sarı, Gurfy turkuaz). */
-private fun appColors(accent: Color) = darkColorScheme(
-    primary = accent,
-    onPrimary = Color(0xFF231A04),
-    secondary = Color(0xFF8FB8A8),
-    background = Color(0xFF121417),
-    surface = Color(0xFF121417),
-    surfaceVariant = Color(0xFF242830),
-    surfaceContainer = Color(0xFF1A1D22),
-    onBackground = Color(0xFFECE9E2),
-    onSurface = Color(0xFFECE9E2),
-    onSurfaceVariant = Color(0xFFA5A8AE),
-)
+// Tema: designsystem modülündeki GurfyTheme (renkler, köşeler, yazı ölçeği)
 
 // ------------------------------------------------------------------ etkinlik
 
@@ -244,7 +230,7 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= 33) askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
 
         setContent {
-            MaterialTheme(colorScheme = appColors(Graph.backend.accent)) {
+            com.rdncgr.gurfy.design.GurfyTheme(accent = Graph.backend.accent) {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     GurfyRoot()
                 }

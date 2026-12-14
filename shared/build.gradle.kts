@@ -28,6 +28,7 @@ android {
 }
 
 dependencies {
+    api(project(":designsystem"))
     api(platform("androidx.compose:compose-bom:2024.12.01"))
     api("androidx.core:core-ktx:1.15.0")
     api("androidx.activity:activity-compose:1.9.3")

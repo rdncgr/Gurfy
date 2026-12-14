@@ -1,12 +1,14 @@
 name: Gurfy APK Derle
 
-# Gurfy (sunucusuz) ya da ortak arayüz (shared/) değişince çalışır. Gurfy Sync'in derlemesi apk.yml'de.
+# Gurfy (sunucusuz), ortak arayüz (shared/) ya da tasarım sistemi (designsystem/) değişince çalışır.
+# Gurfy Sync'in derlemesi apk.yml'de.
 on:
   push:
     branches: [main]
     paths:
       - "gurfy/**"
       - "shared/**"
+      - "designsystem/**"
       - "settings.gradle.kts"
       - "build.gradle.kts"
       - "gradle.properties"
