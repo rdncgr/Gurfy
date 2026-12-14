@@ -444,9 +444,8 @@ object Catalog {
     // takvim haftası/ayı/yılıdır (iki sekme aynı görünüyordu). Kısa dönemler dinlemelerden sayılır; yıl "bu yıl".
     private val ROLLING_DAYS = mapOf("7day" to 7, "1month" to 30)
 
-    /** Son [days] günün dinlemeleri (yeniden eskiye). */
-    private fun recentListens(u: String, days: Int, limit: Int = 10000): List<JSONObject> {
-        val since = System.currentTimeMillis() / 1000 - days * 86400L
+    /** [since] anından (saniye) bu yana dinlemeler (yeniden eskiye). */
+    private fun recentListens(u: String, since: Long, limit: Int = 10000): List<JSONObject> {
         val out = mutableListOf<JSONObject>()
         var maxTs: Long? = null
         while (out.size < limit) {
@@ -489,17 +488,10 @@ object Catalog {
         return Triple(top(artists, 10), top(tracks, 25), top(albums, 10))
     }
 
-    /** Bu takvim yılındaki dinleme sayısı (dinleme etkinliğinde geçen yılın ayları da gelir, atlanır). */
-    private fun listensThisYear(u: String): Int {
-        val start = java.util.Calendar.getInstance().apply {
-            set(get(java.util.Calendar.YEAR), java.util.Calendar.JANUARY, 1, 0, 0, 0)
-        }.timeInMillis / 1000
-        val rows = list(
-            lbGet("https://api.listenbrainz.org/1/stats/user/${enc(u)}/listening-activity?range=this_year")
-                .optJSONObject("payload")?.optJSONArray("listening_activity"),
-        )
-        return rows.filter { it.optLong("from_ts") >= start }.sumOf { it.optInt("listen_count") }
-    }
+    /** Bu takvim yılının başı (saniye). */
+    private fun yearStart(): Long = java.util.Calendar.getInstance().apply {
+        set(get(java.util.Calendar.YEAR), java.util.Calendar.JANUARY, 1, 0, 0, 0)
+    }.timeInMillis / 1000
 
     /**
      * En çok dinlenenler. Dönem: 7day (son 7 gün), 1month (son 30 gün), 12month (bu yıl), overall (tümü).
@@ -514,16 +506,18 @@ object Catalog {
             val artists: List<JSONObject>
             val tracks: List<JSONObject>
             val albums: List<JSONObject>
-            if (days != null) {
-                val listens = recentListens(u, days)
+            // ListenBrainz'in "bu yıl" istatistiği çoğu hesapta hiç hesaplanmamış (boş) ya da aylarca eski; bu yüzden
+            // yıl da dinlemelerden sayılır.
+            if (days != null || period == "12month") {
+                val since = if (days != null) System.currentTimeMillis() / 1000 - days * 86400L else yearStart()
+                val listens = recentListens(u, since, 30000)
                 val (a, t, b) = statsFromListens(listens)
                 total = listens.size; artists = a; tracks = t; albums = b
             } else {
-                val lbPeriod = if (period == "12month") "thisyear" else period
-                val fu = pool.submit(Callable { if (period == "12month") listensThisYear(u) else lbListenCount(u).optInt("listens") })
-                val fa = pool.submit(Callable { topArtists(u, lbPeriod, 10) })
-                val ft = pool.submit(Callable { topTracks(u, lbPeriod, 25) })
-                val fb = pool.submit(Callable { topAlbums(u, lbPeriod, 10) })
+                val fu = pool.submit(Callable { lbListenCount(u).optInt("listens") })
+                val fa = pool.submit(Callable { topArtists(u, period, 10) })
+                val ft = pool.submit(Callable { topTracks(u, period, 25) })
+                val fb = pool.submit(Callable { topAlbums(u, period, 10) })
                 total = fu.get(); artists = fa.get(); tracks = ft.get(); albums = fb.get()
             }
             JSONObject().put("user", u).put("period", period).put("total", total)

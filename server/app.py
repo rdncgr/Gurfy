@@ -1566,9 +1566,8 @@ def lb_listen_count(user: str) -> int:
 ROLLING_DAYS = {"7day": 7, "1month": 30}
 
 
-def recent_listens(user: str, days: int, limit: int = 10000) -> List[dict]:
-    """Son [days] günün dinlemeleri (yeniden eskiye)."""
-    since = int(time.time()) - days * 86400
+def recent_listens(user: str, since: int, limit: int = 10000) -> List[dict]:
+    """[since] anından bu yana dinlemeler (yeniden eskiye)."""
     out, max_ts = [], None
     while len(out) < limit:
         params = {"count": 1000}
@@ -1607,12 +1606,8 @@ def stats_from_listens(listens: List[dict]):
     return top(artists, 10), top(tracks, 25), top(albums, 10)
 
 
-def listens_this_year(user: str) -> int:
-    """Bu takvim yılındaki dinleme sayısı (ListenBrainz dinleme etkinliği; geçen yılın ayları da gelir, atlanır)."""
-    start = time.mktime((time.localtime().tm_year, 1, 1, 0, 0, 0, 0, 0, -1))
-    rows = (lb_get(f"stats/user/{quote(user)}/listening-activity", range="this_year").get("payload") or {}) \
-        .get("listening_activity") or []
-    return sum(int(r.get("listen_count") or 0) for r in rows if int(r.get("from_ts") or 0) >= start)
+def year_start() -> int:
+    return int(time.mktime((time.localtime().tm_year, 1, 1, 0, 0, 0, 0, 0, -1)))
 
 
 @app.get("/history/stats", dependencies=[Depends(auth)])
@@ -1624,17 +1619,19 @@ def history_stats(user: str, period: str = "1month"):
         period = "1month"
 
     def build():
-        if period in ROLLING_DAYS:
-            listens = recent_listens(user, ROLLING_DAYS[period])
+        # ListenBrainz'in "bu yıl" istatistiği çoğu hesapta hiç hesaplanmamış (boş) ya da aylarca eski; bu yüzden
+        # yıl da dinlemelerden sayılır.
+        if period in ROLLING_DAYS or period == "12month":
+            since = year_start() if period == "12month" else int(time.time()) - ROLLING_DAYS[period] * 86400
+            listens = recent_listens(user, since, 30000)
             artists, tracks, albums = stats_from_listens(listens)
             total = len(listens)
         else:
-            lb_period = "thisyear" if period == "12month" else period
             with ThreadPoolExecutor(4) as ex:
-                fu = ex.submit(listens_this_year if period == "12month" else lb_listen_count, user)
-                fa = ex.submit(top_artists, user, lb_period, 10)
-                ft = ex.submit(top_tracks, user, lb_period, 25)
-                fb = ex.submit(top_albums, user, lb_period, 10)
+                fu = ex.submit(lb_listen_count, user)
+                fa = ex.submit(top_artists, user, period, 10)
+                ft = ex.submit(top_tracks, user, period, 25)
+                fb = ex.submit(top_albums, user, period, 10)
                 total, artists, tracks, albums = fu.result(), fa.result(), ft.result(), fb.result()
         return {"user": user, "period": period, "total": total,
                 "artists": artists, "tracks": with_library(tracks), "albums": albums}
