@@ -13,7 +13,7 @@ val appVersionCode = appVersion.split(".").map { it.toInt() }.let { v ->
 
 android {
     namespace = "com.rdncgr.gurfysync"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.rdncgr.gurfysync"
@@ -48,10 +48,6 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions {
-        jvmTarget = "17"
-        freeCompilerArgs += "-opt-in=androidx.compose.material3.ExperimentalMaterial3Api"
-    }
     buildFeatures {
         compose = true
     }
@@ -60,4 +56,11 @@ android {
 dependencies {
     // Ekranlar, oynatıcı ve modeller ortak modülde; burada yalnızca sunucu (Navidrome + Gurfy servisi) bağlantısı var
     implementation(project(":shared"))
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        freeCompilerArgs.add("-opt-in=androidx.compose.material3.ExperimentalMaterial3Api")
+    }
 }

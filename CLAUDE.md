@@ -19,7 +19,9 @@
 - Tek Gradle derlemesi (kök `settings.gradle.kts`): `:designsystem`, `:shared`, `:app`, `:gurfy`.
 - Tasarım sistemi `:designsystem` (`designsystem/`, paket `com.rdncgr.gurfy.design`): `Tokens.kt` (GurfyPalette,
   Spacing, Radius, Sizes, Motion, şekiller, yazı) ve `Theme.kt` (`GurfyTheme(accent)`, vurgu renginden ton ailesi,
-  `Gurfy.colors`). Ekranlar yeni kodda `Color(0x…)` ya da elle dp yazmaz; buradan alır. `:shared` bunu `api` ile verir.
+  `Gurfy.colors`) ve `Components.kt` (MediaRow, MediaCard, HorizontalStrip, SectionHeader, EmptyState, ActionBar,
+  GurfyCard, ConfirmDialog, GurfyLoading). Ekranlar yeni kodda `Color(0x…)` ya da elle dp yazmaz; buradan alır.
+  `:shared` bunu `api` ile verir. Bileşen kataloğu `shared/.../DesignCatalog.kt`: Ayarlar'da sürüm yazısına 5 kez dokun.
 - Ekranlar veriyi yalnızca `shared/.../Backend.kt` arayüzlerinden alır: `Library` (Navidrome'un işi) ve
   `MusicService` (Gurfy servisinin işi). Adlar eski kodla uyum için `Graph.subsonic` ve `Graph.service`.
 - Her uygulama kendi `Application` sınıfında `Graph.backendFactory`'yi doldurur (`SyncApp`, `GurfyApp`).

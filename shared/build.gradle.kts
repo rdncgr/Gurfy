@@ -8,7 +8,7 @@ plugins {
 
 android {
     namespace = "com.rdncgr.gurfy.shared"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         minSdk = 26
@@ -18,10 +18,6 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions {
-        jvmTarget = "17"
-        freeCompilerArgs += "-opt-in=androidx.compose.material3.ExperimentalMaterial3Api"
-    }
     buildFeatures {
         compose = true
     }
@@ -29,7 +25,7 @@ android {
 
 dependencies {
     api(project(":designsystem"))
-    api(platform("androidx.compose:compose-bom:2024.12.01"))
+    api(platform("androidx.compose:compose-bom:2026.03.01"))
     api("androidx.core:core-ktx:1.15.0")
     api("androidx.activity:activity-compose:1.9.3")
     api("androidx.compose.ui:ui")
@@ -42,5 +38,13 @@ dependencies {
     api("com.google.guava:guava:33.3.1-android")
     api("com.squareup.okhttp3:okhttp:4.12.0")
     api("io.coil-kt:coil-compose:2.7.0")
+    api("androidx.palette:palette-ktx:1.1.0") // kapaktan renk çıkarma
     api("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        freeCompilerArgs.add("-opt-in=androidx.compose.material3.ExperimentalMaterial3Api")
+    }
 }

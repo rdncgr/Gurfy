@@ -15,7 +15,7 @@ val appVersionCode = appVersion.split(".").map { it.toInt() }.let { v ->
 android {
     // Gurfy Sync "com.rdncgr.gurfysync" kullanır; iki uygulama telefonda yan yana kurulabilsin diye kimlik farklı
     namespace = "com.rdncgr.gurfy"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.rdncgr.gurfy"
@@ -55,10 +55,6 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions {
-        jvmTarget = "17"
-        freeCompilerArgs += "-opt-in=androidx.compose.material3.ExperimentalMaterial3Api"
-    }
     buildFeatures {
         compose = true
     }
@@ -81,9 +77,16 @@ dependencies {
     implementation("com.github.teamnewpipe:NewPipeExtractor:v0.27.1")
 
     // Yerel veritabanı: kütüphane, listeler, favoriler, indirme kuyruğu (Navidrome'un yerini alır)
-    implementation("androidx.room:room-runtime:2.6.1")
-    ksp("androidx.room:room-compiler:2.6.1")
+    implementation("androidx.room:room-runtime:2.8.4")
+    ksp("androidx.room:room-compiler:2.8.4")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303") // android.jar'daki org.json yalnızca taslak
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        freeCompilerArgs.add("-opt-in=androidx.compose.material3.ExperimentalMaterial3Api")
+    }
 }

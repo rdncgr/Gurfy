@@ -17,6 +17,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.clickable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -177,14 +178,19 @@ fun UpdateDialog() {
 
 /** Ayarlar > Bağlantılar'ın altındaki sürüm kartı (iki uygulamada da). */
 @Composable
-fun UpdateSettings() {
+fun UpdateSettings(onSecret: () -> Unit = {}) {
     val ctx = LocalContext.current
+    // Sürüm yazısına art arda 5 dokunuş: gizli tasarım kataloğu
+    var taps by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
     SectionTitle("Sürüm")
     Text(
         "${ctx.applicationInfo.loadLabel(ctx.packageManager)} ${Updates.versionName(ctx)}" +
             (Updates.status.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""),
         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 16.dp),
+        modifier = Modifier.padding(horizontal = 16.dp).clickable(
+            indication = null,
+            interactionSource = null,
+        ) { if (++taps >= 5) { taps = 0; onSecret() } },
     )
     Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         OutlinedButton(enabled = !Updates.checking, onClick = { Updates.check(manual = true) }) {

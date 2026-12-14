@@ -7,7 +7,29 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.lerp
+import com.rdncgr.gurfy.design.BouncyButton
+import com.rdncgr.gurfy.design.Motion
+import com.rdncgr.gurfy.design.PlayPauseButton
+import com.rdncgr.gurfy.design.PlayingBars
+import com.rdncgr.gurfy.design.Radius
+import com.rdncgr.gurfy.design.Sizes
+import com.rdncgr.gurfy.design.Spacing
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -83,6 +105,7 @@ sealed class Screen {
     data class Similar(val artist: String, val title: String) : Screen()
     data class GenreDetail(val name: String) : Screen()
     object Stats : Screen()
+    object DesignCatalog : Screen()
 }
 
 class Nav(start: Screen) {
@@ -165,8 +188,7 @@ fun Header(title: String, nav: Nav, action: @Composable () -> Unit = {}) {
         if (left) MirrorRow(reverse = true, content = action)
         Text(
             title,
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
+            style = MaterialTheme.typography.headlineMedium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = if (left) TextAlign.Right else TextAlign.Left,
@@ -230,8 +252,10 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= 33) askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
 
         setContent {
-            com.rdncgr.gurfy.design.GurfyTheme(accent = Graph.backend.accent) {
-                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            // Uygulamanın rengi çalan şarkının kapağından gelir; kapak yoksa uygulamanın kendi rengi
+            val accent = rememberCoverAccent(Graph.player.current, Graph.backend.accent)
+            com.rdncgr.gurfy.design.GurfyTheme(accent = accent) {
+                Surface(Modifier.fillMaxSize(), color = Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground) {
                     GurfyRoot()
                 }
             }
@@ -279,106 +303,178 @@ fun GurfyRoot() {
     Graph.backend.Overlay()
     PhoneDeleteHost()
 
-    Scaffold(
-        bottomBar = {
-            if (top != Screen.NowPlaying) {
-                Column {
-                    MiniPlayer(nav)
-                    NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
-                        tabs.forEach { t ->
-                            NavigationBarItem(
-                                selected = nav.stack.first() == t.screen,
-                                onClick = { nav.tab(t.screen) },
-                                icon = { Icon(t.icon, contentDescription = t.label) },
-                                label = {
-                                    Text(
-                                        t.label, maxLines = 1, softWrap = false, overflow = TextOverflow.Clip,
-                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                    )
-                                },
-                            )
-                        }
+    // Arkada çalan şarkının bulanık kapağı: ana ekranlarda üstte parıltı, şimdi çalıyor ekranında bütün ekran
+    val nowPlaying = top == Screen.NowPlaying
+    val ambient by animateFloatAsState(if (nowPlaying) 1f else 0f, tween(600), label = "ambient")
+    Box(Modifier.fillMaxSize()) {
+        AmbientBackdrop(Graph.player.current, ambient)
+        Scaffold(
+            containerColor = Color.Transparent,
+            bottomBar = {
+                if (!nowPlaying) {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = Spacing.m, vertical = Spacing.s),
+                        verticalArrangement = Arrangement.spacedBy(Spacing.s),
+                    ) {
+                        MiniPlayer(nav)
+                        TabBar(tabs, selected = nav.stack.first(), onSelect = { nav.tab(it) })
                     }
                 }
+            },
+        ) { pad ->
+            Box(Modifier.fillMaxSize().padding(pad)) {
+                when (top) {
+                    Screen.Home -> HomeScreen(nav)
+                    Screen.Library -> LibraryScreen(nav)
+                    Screen.Search -> DiscoverScreen(nav)
+                    Screen.Discover -> DiscoverScreen(nav)
+                    Screen.SettingsScreen -> SettingsScreen(nav)
+                    Screen.Downloads -> DownloadsScreen(nav)
+                    Screen.DesignCatalog -> DesignCatalogScreen(nav)
+                    Screen.Starred -> StarredScreen(nav)
+                    Screen.NowPlaying -> NowPlayingScreen(nav)
+                    Screen.Import -> ImportScreen(nav)
+                    is Screen.AlbumDetail -> AlbumScreen(nav, top.id)
+                    is Screen.ArtistDetail -> ArtistScreen(nav, top.id, top.name)
+                    is Screen.PlaylistDetail -> PlaylistScreen(nav, top.id, top.name)
+                    is Screen.Similar -> SimilarScreen(nav, top.artist, top.title)
+                    is Screen.GenreDetail -> GenreScreen(nav, top.name)
+                    Screen.Stats -> StatsScreen(nav)
+                }
+                DownloadProgressLine(Modifier.align(Alignment.TopCenter))
             }
-        },
-    ) { pad ->
-        Box(Modifier.fillMaxSize().padding(pad)) {
-            when (top) {
-                Screen.Home -> HomeScreen(nav)
-                Screen.Library -> LibraryScreen(nav)
-                Screen.Search -> DiscoverScreen(nav)
-                Screen.Discover -> DiscoverScreen(nav)
-                Screen.SettingsScreen -> SettingsScreen(nav)
-                Screen.Downloads -> DownloadsScreen(nav)
-                Screen.Starred -> StarredScreen(nav)
-                Screen.NowPlaying -> NowPlayingScreen(nav)
-                Screen.Import -> ImportScreen(nav)
-                is Screen.AlbumDetail -> AlbumScreen(nav, top.id)
-                is Screen.ArtistDetail -> ArtistScreen(nav, top.id, top.name)
-                is Screen.PlaylistDetail -> PlaylistScreen(nav, top.id, top.name)
-                is Screen.Similar -> SimilarScreen(nav, top.artist, top.title)
-                is Screen.GenreDetail -> GenreScreen(nav, top.name)
-                Screen.Stats -> StatsScreen(nav)
-            }
-            DownloadProgressLine(Modifier.align(Alignment.TopCenter))
         }
     }
 }
 
+/** Yüzen hap biçimli sekme çubuğu: seçili sekme vurgu renginde genişler ve adını gösterir. */
+@Composable
+private fun TabBar(tabs: List<TabItem>, selected: Screen, onSelect: (Screen) -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(Sizes.miniPlayer)
+            .clip(CircleShape)
+            .background(scheme.surfaceContainerHigh.copy(alpha = 0.94f))
+            .border(1.dp, Color.White.copy(alpha = 0.08f), CircleShape)
+            .padding(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        tabs.forEach { t ->
+            val on = t.screen == selected
+            val w by animateFloatAsState(if (on) 1f else 0f, Motion.bouncy(), label = "tab")
+            BouncyButton(
+                onClick = { onSelect(t.screen) },
+                background = scheme.primary.copy(alpha = 0.20f * w.coerceIn(0f, 1f)),
+                contentColor = lerp(scheme.onSurfaceVariant, scheme.primary, w.coerceIn(0f, 1f)),
+                modifier = Modifier.weight(1f + 0.9f * w.coerceAtLeast(0f)).fillMaxHeight(),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(t.icon, contentDescription = t.label)
+                    AnimatedVisibility(on) {
+                        Text(
+                            t.label, maxLines = 1, softWrap = false, overflow = TextOverflow.Clip,
+                            style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(start = 6.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Yüzen mini oynatıcı: kapak renginde kart, altında ince ilerleme çizgisi. */
 @Composable
 fun MiniPlayer(nav: Nav) {
     val p = Graph.player
     // Hiçbir şey çalmıyorken de görünür: çal düğmesi karışık moduna göre bir liste başlatır
     val song = p.current
     val left = Graph.settings.leftHandState.value
-    Row(
+    val scheme = MaterialTheme.colorScheme
+    var fraction by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(song?.id) {
+        while (song != null && !song.isRadio) {
+            val d = p.duration()
+            fraction = if (d > 0) (p.position().toFloat() / d).coerceIn(0f, 1f) else 0f
+            delay(500)
+        }
+        fraction = 0f
+    }
+    val shape = RoundedCornerShape(Radius.l)
+    Box(
         Modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .clickable { if (song != null) nav.push(Screen.NowPlaying) else p.startMix() }
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .clip(shape)
+            .background(lerp(scheme.surfaceContainerHigh, scheme.primary, 0.16f).copy(alpha = 0.96f))
+            .border(1.dp, Color.White.copy(alpha = 0.08f), shape)
+            .clickable { if (song != null) nav.push(Screen.NowPlaying) else p.startMix() },
     ) {
-        val cover: @Composable () -> Unit = {
-            if (song != null) Cover(song.coverArt, 44.dp)
-            else Box(
-                Modifier.size(44.dp).clip(RoundedCornerShape(6.dp)).background(MaterialTheme.colorScheme.surfaceContainer),
-                contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Filled.MusicNote, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) }
-        }
-        val align = if (left) TextAlign.Right else TextAlign.Left
-        val texts: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
-            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                Text(
-                    song?.title ?: "Çalan şarkı yok", maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    fontWeight = FontWeight.SemiBold, textAlign = align, modifier = Modifier.fillMaxWidth(),
+        Row(
+            Modifier.fillMaxWidth().padding(Spacing.s),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val cover: @Composable () -> Unit = {
+                if (song != null) Cover(song.coverArt, Sizes.coverSmall, Modifier.clip(RoundedCornerShape(Radius.m)))
+                else Box(
+                    Modifier.size(Sizes.coverSmall).clip(RoundedCornerShape(Radius.m)).background(scheme.primary.copy(alpha = 0.18f)),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Icons.Filled.MusicNote, contentDescription = null, tint = scheme.primary) }
+            }
+            val align = if (left) TextAlign.Right else TextAlign.Left
+            val texts: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
+                Column(Modifier.weight(1f).padding(horizontal = Spacing.m)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (song != null && !left) PlayingBars(p.playing, Modifier.padding(end = 6.dp))
+                        Text(
+                            song?.title ?: "Çalan şarkı yok", maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            fontWeight = FontWeight.Bold, textAlign = align, modifier = Modifier.weight(1f),
+                        )
+                        if (song != null && left) PlayingBars(p.playing, Modifier.padding(start = 6.dp))
+                    }
+                    Text(
+                        song?.artist ?: if (p.mode == PlayMode.SHUFFLE) "Çal'a bas, karışık başlasın" else "Çal'a bas, sana özel karışık başlasın",
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = align, modifier = Modifier.fillMaxWidth(),
+                        style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
+                    )
+                }
+            }
+            val playBtn: @Composable () -> Unit = {
+                if (song == null && p.preparing) Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                } else PlayPauseButton(
+                    playing = p.playing && song != null,
+                    onClick = { if (song != null) p.toggle() else p.startMix() },
+                    size = 44.dp,
                 )
-                Text(
-                    song?.artist ?: if (p.mode == PlayMode.SHUFFLE) "Çal'a bas, karışık başlasın" else "Çal'a bas, sana özel karışık başlasın",
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = align, modifier = Modifier.fillMaxWidth(),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
-        }
-        val playBtn: @Composable () -> Unit = {
-            IconButton(onClick = { if (song != null) p.toggle() else p.startMix() }) {
-                if (song == null && p.preparing) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-                else Icon(if (p.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, contentDescription = "Çal / duraklat")
+            val nextBtn: @Composable () -> Unit = {
+                BouncyButton(onClick = { p.next() }, enabled = song != null, modifier = Modifier.size(Sizes.touch)) {
+                    Icon(Icons.Filled.SkipNext, contentDescription = "Sonraki")
+                }
             }
-        }
-        val nextBtn: @Composable () -> Unit = {
-            IconButton(onClick = { p.next() }, enabled = song != null) {
-                Icon(Icons.Filled.SkipNext, contentDescription = "Sonraki")
+            val prevBtn: @Composable () -> Unit = {
+                BouncyButton(onClick = { p.previous() }, enabled = song != null, modifier = Modifier.size(Sizes.touch)) {
+                    Icon(Icons.Filled.SkipPrevious, contentDescription = "Önceki")
+                }
             }
+            // Sol el: önceki, çal/duraklat, sonraki solda; sağa yaslı şarkı ve şarkıcı adı, en sağda kapak
+            if (!left) { cover(); texts(); playBtn(); nextBtn() }
+            else { prevBtn(); playBtn(); nextBtn(); texts(); cover() }
         }
-        val prevBtn: @Composable () -> Unit = {
-            IconButton(onClick = { p.previous() }, enabled = song != null) {
-                Icon(Icons.Filled.SkipPrevious, contentDescription = "Önceki")
-            }
-        }
-        // Sol el: önceki, çal/duraklat, sonraki solda; sağa yaslı şarkı ve şarkıcı adı, en sağda kapak
-        if (!left) { cover(); texts(); playBtn(); nextBtn() }
-        else { prevBtn(); playBtn(); nextBtn(); texts(); cover() }
+        if (fraction > 0f) Box(
+            Modifier
+                .align(Alignment.BottomStart)
+                .padding(horizontal = Radius.l)
+                .fillMaxWidth(fraction)
+                .height(2.dp)
+                .clip(CircleShape)
+                .background(scheme.primary),
+        )
     }
 }
+

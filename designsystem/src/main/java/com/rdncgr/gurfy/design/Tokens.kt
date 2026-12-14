@@ -8,7 +8,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 /*
  * Temel ölçüler (token): tasarımın tek kaynağı. Ekranlar renk, boşluk, köşe ve süre değerini
@@ -108,5 +111,21 @@ val GurfyShapes = Shapes(
     extraLarge = RoundedCornerShape(Radius.xl),
 )
 
-/** Yazı ölçeği. Şimdilik sistem yazı tipi; kendi yazı tipi burada tanımlanacak. */
-val GurfyTypography = Typography()
+/**
+ * Yazı ölçeği: başlıklar iri, çok kalın ve sıkı aralıklı (dergi kapağı etkisi); gövde yazısı sade.
+ * Şimdilik sistem yazı tipi; kendi yazı tipi burada tanımlanacak.
+ */
+val GurfyTypography: Typography = Typography().let { t ->
+    fun TextStyle.heavy(spacing: Float) = copy(fontWeight = FontWeight.Black, letterSpacing = spacing.sp)
+    t.copy(
+        displayLarge = t.displayLarge.heavy(-1.5f),
+        displayMedium = t.displayMedium.heavy(-1.2f),
+        displaySmall = t.displaySmall.heavy(-1f),
+        headlineLarge = t.headlineLarge.heavy(-0.8f),
+        headlineMedium = t.headlineMedium.heavy(-0.6f),
+        headlineSmall = t.headlineSmall.heavy(-0.4f),
+        titleLarge = t.titleLarge.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.2f).sp),
+        titleMedium = t.titleMedium.copy(fontWeight = FontWeight.Bold),
+        labelSmall = t.labelSmall.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.6.sp),
+    )
+}

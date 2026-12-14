@@ -1,6 +1,11 @@
 package com.rdncgr.gurfy.shared
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import com.rdncgr.gurfy.design.BouncyButton
+import com.rdncgr.gurfy.design.GlassSurface
+import com.rdncgr.gurfy.design.PlayPauseButton
+import com.rdncgr.gurfy.design.SeekBar
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -626,24 +631,14 @@ fun NowPlayingScreen(nav: Nav) {
                     AsyncImage(song.logo, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                 }
             }
-        } else AsyncImage(
-            model = Graph.subsonic.coverUrl(song.coverArt, 800),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .padding(horizontal = 32.dp, vertical = 16.dp)
-                .fillMaxWidth()
-                .aspectRatio(1f)
-                .clip(RoundedCornerShape(16.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant),
-        )
+        } else SwipeCover(song, playing = p.playing, onNext = { p.next() }, onPrevious = { p.previous() })
         Column(
             Modifier.fillMaxWidth().padding(horizontal = 28.dp),
             horizontalAlignment = if (left) Alignment.End else Alignment.Start,
         ) {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = if (left) Alignment.End else Alignment.Start) {
                 Text(
-                    song.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
+                    song.title, style = MaterialTheme.typography.headlineMedium,
                     maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = align,
                 )
                 if (live != null) {
@@ -660,8 +655,9 @@ fun NowPlayingScreen(nav: Nav) {
                     }
                 } else {
                     Text(
-                        song.artist, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, textAlign = align,
-                        overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp),
+                        song.artist, color = MaterialTheme.colorScheme.primary, maxLines = 1, textAlign = align,
+                        style = MaterialTheme.typography.titleMedium,
+                        overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp),
                     )
                 }
             }
@@ -682,7 +678,7 @@ fun NowPlayingScreen(nav: Nav) {
             Modifier.fillMaxWidth().padding(horizontal = 28.dp),
             contentAlignment = if (left) Alignment.CenterStart else Alignment.CenterEnd,
         ) {
-            Box(Modifier.offset(x = if (left) (-12).dp else 12.dp)) { MirrorRow(reverse = left, content = icons) }
+            GlassSurface(shape = CircleShape) { MirrorRow(reverse = left, content = icons) }
         }
         if (radio) {
             Text(
@@ -690,19 +686,17 @@ fun NowPlayingScreen(nav: Nav) {
                 style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp),
             )
         }
-        val fraction = drag ?: if (duration > 0) (position.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
-        if (!radio) Slider(
-            value = fraction,
-            onValueChange = { drag = it },
-            onValueChangeFinished = {
-                drag?.let { p.seekTo((it * duration).toLong()) }
-                drag = null
-            },
-            modifier = Modifier.padding(horizontal = 24.dp),
+        val fraction = if (duration > 0) (position.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
+        if (!radio) SeekBar(
+            fraction = fraction,
+            onSeek = { p.seekTo((it * duration).toLong()); position = (it * duration).toLong() },
+            onScrub = { drag = it },
+            modifier = Modifier.padding(horizontal = 28.dp, vertical = 4.dp),
         )
         if (!radio) Row(Modifier.fillMaxWidth().padding(horizontal = 28.dp)) {
-            Text(clock(position), style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
-            Text(clock(duration), style = MaterialTheme.typography.labelMedium)
+            val shown = drag?.let { (it * duration).toLong() } ?: position
+            Text(clock(shown), style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
+            Text("-" + clock(duration - shown), style = MaterialTheme.typography.labelMedium)
         }
         if (!radio) Text(
             p.mode.label, style = MaterialTheme.typography.labelSmall,
@@ -711,12 +705,7 @@ fun NowPlayingScreen(nav: Nav) {
         )
 
         val playButton: @Composable () -> Unit = {
-            FilledIconButton(onClick = { p.toggle() }, modifier = Modifier.size(72.dp)) {
-                Icon(
-                    if (p.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                    contentDescription = "Çal / duraklat", modifier = Modifier.size(40.dp),
-                )
-            }
+            PlayPauseButton(playing = p.playing, onClick = { p.toggle() }, size = 80.dp)
         }
         Row(
             Modifier.fillMaxWidth().padding(vertical = 12.dp),
@@ -735,12 +724,12 @@ fun NowPlayingScreen(nav: Nav) {
                     )
                 }
             } else IconButton(onClick = { p.cycleMode() }) { PlayModeIcon(p.mode) }
-            IconButton(onClick = { p.previous() }) {
-                Icon(Icons.Filled.SkipPrevious, contentDescription = if (radio) "Önceki radyo" else "Önceki", modifier = Modifier.size(36.dp))
+            BouncyButton(onClick = { p.previous() }, modifier = Modifier.size(56.dp)) {
+                Icon(Icons.Filled.SkipPrevious, contentDescription = if (radio) "Önceki radyo" else "Önceki", modifier = Modifier.size(40.dp))
             }
             playButton()
-            IconButton(onClick = { p.next() }) {
-                Icon(Icons.Filled.SkipNext, contentDescription = if (radio) "Sonraki radyo" else "Sonraki", modifier = Modifier.size(36.dp))
+            BouncyButton(onClick = { p.next() }, modifier = Modifier.size(56.dp)) {
+                Icon(Icons.Filled.SkipNext, contentDescription = if (radio) "Sonraki radyo" else "Sonraki", modifier = Modifier.size(40.dp))
             }
             // Radyoda tekrar düğmesi yok; çal düğmesi ortada kalsın
             if (radio) Spacer(Modifier.size(48.dp))
@@ -909,7 +898,7 @@ fun SettingsScreen(nav: Nav) {
                     }
                     else -> {
                         Graph.backend.ConnectionSettings()
-                        SettingsCard { UpdateSettings() }
+                        SettingsCard { UpdateSettings(onSecret = { nav.push(Screen.DesignCatalog) }) }
                     }
                 }
                 Spacer(Modifier.height(24.dp))

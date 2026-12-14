@@ -9,6 +9,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.graphics.ColorUtils
 
@@ -95,7 +96,9 @@ fun colorScheme(accent: Color, variant: ThemeVariant = ThemeVariant.Dark): Color
     val sat = accent.saturation()
     val p = GurfyPalette
     val amoled = variant == ThemeVariant.Amoled
-    val bg = if (amoled) p.Ink0 else p.Ink2
+    // Yüzeyler vurgu renginin (çalan şarkının kapak rengi) çok hafif bir tonunu alır: her şarkıda uygulama değişir
+    fun Color.tint(f: Float) = if (amoled) this else lerp(this, accent.tone(0.30f), f)
+    val bg = if (amoled) p.Ink0 else p.Ink2.tint(0.10f)
     return darkColorScheme(
         primary = accent,
         onPrimary = accent.tone(0.08f),
@@ -118,16 +121,16 @@ fun colorScheme(accent: Color, variant: ThemeVariant = ThemeVariant.Dark): Color
         onBackground = p.Text,
         surface = bg,
         onSurface = p.Text,
-        surfaceVariant = p.Ink6,
+        surfaceVariant = p.Ink6.tint(0.10f),
         onSurfaceVariant = p.TextMuted,
         surfaceTint = accent,
         surfaceDim = bg,
-        surfaceBright = p.Ink7,
-        surfaceContainerLowest = if (amoled) p.Ink0 else p.Ink1,
-        surfaceContainerLow = if (amoled) p.Ink1 else p.Ink3,
-        surfaceContainer = if (amoled) p.Ink2 else p.Ink4,
-        surfaceContainerHigh = if (amoled) p.Ink4 else p.Ink5,
-        surfaceContainerHighest = p.Ink6,
+        surfaceBright = p.Ink7.tint(0.10f),
+        surfaceContainerLowest = if (amoled) p.Ink0 else p.Ink1.tint(0.08f),
+        surfaceContainerLow = if (amoled) p.Ink1 else p.Ink3.tint(0.10f),
+        surfaceContainer = if (amoled) p.Ink2 else p.Ink4.tint(0.12f),
+        surfaceContainerHigh = if (amoled) p.Ink4 else p.Ink5.tint(0.12f),
+        surfaceContainerHighest = p.Ink6.tint(0.12f),
         inverseSurface = p.Text,
         inverseOnSurface = p.Ink2,
         outline = p.LineStrong,
