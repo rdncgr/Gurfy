@@ -67,8 +67,10 @@ class PlaybackService : MediaSessionService() {
         val sources = DefaultMediaSourceFactory(this)
             .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(6))
         // Uygulama isterse ses çıkışına işlemci takılır (Gurfy: "Bu şarkı ne?" için çalan sesin kopyası)
-        val processors = Graph.backend.audioProcessors()
-        val builder = if (processors.isEmpty()) ExoPlayer.Builder(this) else ExoPlayer.Builder(
+        // Spectrum: Şimdi çalıyor ekranındaki ekolayzer için çalan sesin kopyası (iki uygulamada da)
+        val processors = Graph.backend.audioProcessors() +
+            androidx.media3.exoplayer.audio.TeeAudioProcessor(Spectrum)
+        val builder = ExoPlayer.Builder(
             this,
             object : androidx.media3.exoplayer.DefaultRenderersFactory(this) {
                 override fun buildAudioSink(

@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -50,6 +52,8 @@ fun SwipeCover(song: Song, playing: Boolean, onNext: () -> Unit, onPrevious: () 
         Modifier
             .padding(horizontal = 28.dp, vertical = 20.dp)
             .fillMaxWidth()
+            .wrapContentWidth(Alignment.CenterHorizontally)
+            .fillMaxWidth(0.7f) // ekran genişliğinin %70'i: kontrollere ve ekolayzere yer kalsın
             .aspectRatio(1f),
     ) {
         AsyncImage(

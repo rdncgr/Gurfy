@@ -691,6 +691,8 @@ fun NowPlayingScreen(nav: Nav) {
             fraction = fraction,
             onSeek = { p.seekTo((it * duration).toLong()); position = (it * duration).toLong() },
             onScrub = { drag = it },
+            spectrum = { Spectrum.read(it) },
+            playing = p.playing,
             modifier = Modifier.padding(horizontal = 28.dp, vertical = 4.dp),
         )
         if (!radio) Row(Modifier.fillMaxWidth().padding(horizontal = 28.dp)) {

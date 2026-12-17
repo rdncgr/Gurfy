@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -31,6 +32,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
@@ -86,6 +93,8 @@ fun SeekBar(
     modifier: Modifier = Modifier,
     color: Color = MaterialTheme.colorScheme.primary,
     onScrub: (Float?) -> Unit = {},
+    spectrum: ((FloatArray) -> Unit)? = null,
+    playing: Boolean = false,
 ) {
     val state = rememberSliderState(initialValue = fraction)
     val interaction = remember { MutableInteractionSource() }
@@ -111,9 +120,10 @@ fun SeekBar(
     UnstyledSlider(
         state = state,
         interactionSource = interaction,
-        modifier = modifier.fillMaxWidth().height(Sizes.touch),
+        modifier = modifier.fillMaxWidth().height(if (spectrum != null) 64.dp else Sizes.touch),
         track = {
-            Box(
+            if (spectrum != null) EqualizerTrack(state.value, spectrum, playing && !active, color)
+            else Box(
                 Modifier.fillMaxWidth().height(track).clip(CircleShape).background(Color.White.copy(alpha = 0.16f)),
             ) {
                 Box(Modifier.fillMaxHeight().fillMaxWidth(state.value).clip(CircleShape).background(color))
@@ -125,6 +135,53 @@ fun SeekBar(
             }
         },
     )
+}
+
+/**
+ * Zaman çizgisi yerine ekolayzer: çalan sesin frekans bantlarına göre oynayan çubuklar. Çalınmış kısım vurgu
+ * renginde, kalan kısım soluk. [spectrum] her karede 0..1 seviyeleri doldurur; duraklatınca çubuklar söner.
+ */
+@Composable
+private fun EqualizerTrack(fraction: Float, spectrum: (FloatArray) -> Unit, playing: Boolean, color: Color) {
+    val bars = 48
+    val target = remember { FloatArray(bars) }
+    val heights = remember { FloatArray(bars) }
+    var frame by remember { mutableLongStateOf(0L) }
+    val read by rememberUpdatedState(spectrum)
+    LaunchedEffect(playing) {
+        while (true) {
+            withFrameNanos { frame = it }
+            if (playing) read(target) else target.fill(0f)
+            var moving = false
+            for (i in 0 until bars) {
+                val t = target[i]
+                val h = heights[i]
+                // Hızlı yükselir, yavaş düşer (gerçek ekolayzer hissi)
+                heights[i] = if (t > h) h + (t - h) * 0.55f else maxOf(t, h - 0.035f)
+                if (heights[i] > 0.001f) moving = true
+            }
+            if (!playing && !moving) break
+        }
+    }
+    val rest = Color.White.copy(alpha = 0.22f)
+    Canvas(Modifier.fillMaxWidth().height(56.dp)) {
+        frame // her karede yeniden çiz
+        val gap = 3.dp.toPx()
+        val w = (size.width - gap * (bars - 1)) / bars
+        val minH = 3.dp.toPx()
+        val mid = size.height / 2
+        val played = fraction * size.width
+        for (i in 0 until bars) {
+            val x = i * (w + gap)
+            val h = minH + heights[i] * (size.height - minH)
+            drawRoundRect(
+                color = if (x + w / 2 <= played) color else rest,
+                topLeft = Offset(x, mid - h / 2),
+                size = Size(w, h),
+                cornerRadius = CornerRadius(w / 2, w / 2),
+            )
+        }
+    }
 }
 
 /** Basınca hafifçe küçülen, bırakınca yaylanarak geri gelen düğme. */
